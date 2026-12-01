@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!Dockerfile
+!*.py
+!*.html
+!*.css
+!*.js

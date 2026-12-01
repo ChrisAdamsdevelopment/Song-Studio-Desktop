@@ -1,0 +1,70 @@
+"""Shared local/HTTPS tool surface; one implementation of the song workflows.
+All consequential hosted calls pass the supplied verified-identity guard."""
+from functools import wraps
+from song_studio import VERSION
+from song_studio_workflow import workflow_contract
+from mcp.types import ToolAnnotations
+
+WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback"}
+
+def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,scope="song:studio"):
+    def tool(fn):
+        name=fn.__name__
+        @wraps(fn)
+        def checked(*args,**kwargs):
+            if authorize is not None:authorize()
+            return fn(*args,**kwargs)
+        options={"annotations":ToolAnnotations(readOnlyHint=name not in WRITE,destructiveHint=False,openWorldHint=False)}
+        if authorize is not None:options["meta"]={"securitySchemes":[{"type":"oauth2","scopes":[scope]}]}
+        server.tool(**options)(checked)
+        return checked
+    @tool
+    def studio_status()->dict:
+        """Check the actual runtime and current method revisions."""
+        pins=pins_loader()
+        return {"version":VERSION,"local":local,"knowledge":[{"id":p["id"],"revision":p["revision"]} for p in pins],"provider_calls":False,"generation":"manual Suno paste; no automatic submission"}
+    @tool
+    def get_song_workflow()->dict:
+        """Get current schemas, applicable stages, modes and review topics."""
+        return workflow_contract()
+    @tool
+    def start_song(brief:str,mode:str="compose",source:str="",protected:list[str]|None=None,ratio:float|None=None,tolerance:float=.03,forbidden:list[str]|None=None,editable_lines:list[int]|None=None,compression_metric:str="words",revision_mode:str|None=None)->dict:
+        """Create immutable intent with pinned research. Modes compose, revise, compress, style."""
+        return studio.start(brief,mode,source,protected,ratio,tolerance,forbidden,editable_lines,compression_metric,revision_mode)
+    @tool
+    def record_song_stage(run_id:str,stage:str,payload:dict,actor:str="conversation-assistant",model:str="unknown")->dict:
+        """Record an actual creative artifact; changing one invalidates downstream artifacts."""
+        return studio.record_stage(run_id,stage,payload,actor,model)
+    @tool
+    def submit_song_candidate(run_id:str,title:str,lyrics:str,genre:str,pulse:str,players:str,performance:str,arc:str,mix:str,exclude:str="",parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,model:str="unknown")->dict:
+        """Submit a complete lyric/style candidate with linked revisions and hard checks."""
+        return studio.submit(run_id,title,lyrics,dict(genre=genre,pulse=pulse,players=players,performance=performance,arc=arc,mix=mix),exclude,parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model)
+    @tool
+    def get_song_critique_context(run_id:str,candidate_id:str,dimension:str)->dict:
+        """Retrieve bounded exact candidate context for one review dimension."""
+        return studio.critique_context(run_id,candidate_id,dimension)
+    @tool
+    def record_song_review(run_id:str,candidate_id:str,package_sha256:str,dimension:str,findings:list[dict],recommendation:str,reviewer:str="conversation-assistant",model:str="unknown",independent:bool=False)->dict:
+        """Record anchored critique with all topics; revise blocks the draft. Independence is caller-declared."""
+        return studio.record_review(run_id,candidate_id,package_sha256,dimension,findings,recommendation,reviewer,model,independent)
+    @tool
+    def compare_song_candidates(run_id:str)->dict:
+        """Compare actual alternatives, constraints and attributed reviews."""
+        return studio.compare(run_id)
+    @tool
+    def get_song_package(run_id:str,candidate_id:str)->dict:
+        """Retrieve copy-ready lyrics, style and exclusions only after checks and required reviews."""
+        return studio.package(run_id,candidate_id)
+    @tool
+    def resume_song(run_id:str)->dict:
+        """Recover one private run, next stage, drafts and reviews."""
+        return studio.get_run(run_id)
+    @tool
+    def record_creator_selection(run_id:str,candidate_id:str,package_sha256:str,confirmation:str)->dict:
+        """Only after explicit creator approval of this exact package; does not generate or publish."""
+        return studio.select(run_id,candidate_id,package_sha256,confirmation)
+    @tool
+    def record_song_feedback(run_id:str,candidate_id:str,package_sha256:str,payload:dict,outcome:dict|None=None,scope:str="song")->dict:
+        """Record attributed creator feedback and reported outcome; no canonical promotion."""
+        return studio.feedback(run_id,candidate_id,package_sha256,payload,outcome,scope)
+    return server

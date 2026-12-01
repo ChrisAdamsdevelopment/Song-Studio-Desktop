@@ -1,0 +1,264 @@
+"""Local creator workbench 0.2. Persistent, staged writing and review.
+Creative decisions are attributed to the caller, not deterministic artistic truth.
+No external provider requests, private knowledge export or publication."""
+import argparse,hashlib,json,re,sqlite3,unicodedata,uuid,math
+from contextlib import contextmanager,closing
+from datetime import datetime,timezone
+from pathlib import Path
+from music_kb import ROOT,Store
+from song_studio_workflow import (SCHEMAS,TOPICS,FINDING_SCHEMA,FEEDBACK_SCHEMA,OUTCOME_SCHEMA,
+    REVISION_MODES,check_schema,required_stages,required_reviews,workflow_contract,
+    revision_diff,scope_check,lyric_observations)
+
+VERSION="song-studio/0.2"
+GUIDANCE={
+ "songwriting-staged-method":"Use applicable stages; separate raw material, planning, writing, critique, revision, selection and translation.",
+ "songwriting-semantic-concept-map":"Develop narrator belief, lived evidence, contradiction, behavior, uncertainty and listener inference. Use concrete sensory actions; don't force moral closure.",
+ "songwriting-emotional-direction":"Set intensity, restraint, directness, vulnerability, ambivalence and resolution independently; avoid flattening contradictions or forcing optimism.",
+ "songwriting-stylistic-dna":"Specify functions of influences: rhythm, narrative, performance, emotion and production. Create original expression; translate references into audible traits.",
+ "music-artist-profile":"Separate stable preferences, explicit task instructions, observations and experiments. Allow deliberate departure; don't homogenize the catalog.",
+ "songwriting-independent-candidates":"Explore materially distinct concepts, viewpoints or structures rather than synonym substitutions; compare actual drafts.",
+ "songwriting-metaphor-validation":"Check intended relationship between image and meaning, context, perspective, novelty and performability; allow purposeful surrealism.",
+ "songwriting-isolated-pattern-validation":"Keep negative-example corpus isolated; provide concise specific findings, respect intentional language. No recovered corpus is claimed.",
+ "songwriting-failure-taxonomy":"Diagnose concrete problems rather than vague quality labels; distinguish constraint defects from artistic judgments.",
+ "songwriting-performed-language":"Shape breath groups, stress, vowels, cadence and rhyme for delivery. Exact melody fit is unknown without analyzed timing evidence.",
+ "songwriting-genre-playbooks":"Adapt density, rhyme, narrative, hooks, emotional posture and performance to intended genre or hybrid; no rigid stereotypes.",
+ "songwriting-revision-modes":"Preserve exact protected lines and authorized scope; specify metric and target for compression. Measure actual change.",
+ "songwriting-standalone-translation":"Style: genre, pulse, players, performance, arc, mix. Lyrics: words and local cues. Exclude: negatives. No chat-dependent references.",
+ "suno-lyric-agent-method":"Start with singable words and appropriate section labels; use local cues deliberately and test changes; cues aren't guaranteed commands.",
+ "suno-sty-producer-brief":"Describe audible relationships, priorities, grooves and instrument functions rather than keyword piles.",
+ "suno-sty-vocal-performer-profile":"Specify register, texture, resonance, attack, articulation, dynamics, phrasing and section contrast without claiming exact voice identity.",
+ "suno-sty-field-allocation":"Place global traits in Style, words/local cues in Lyrics, unwanted traits in Exclude; reference audio requires explicit rights and authorization.",
+ "suno-int-cross-field-coordination":"Use complementary fields, avoid contradictory cues, log effective settings and compare controlled changes; precedence unproven.",
+ "suno-local-cue-scope":"Local cue placement and carryover are experimental; avoid promising exact stop/reset behavior.",
+ "songwriting-enforceable-workflow":"Record actual artifacts and stage dependencies; hard checks block packaging; creative quality is separately assessed.",
+ "songwriting-execution-receipt":"Preserve artifact hashes, pinned revisions, failed checks, creator choice and limitations.",
+ "songwriting-evaluation-benchmark":"Separate adherence, artistic judgment and creator preference; preserve rejected variants; no implied completed benchmark.",
+ "songwriting-cross-model-portability":"Use explicit portable intent and observable descriptors; verify actual model behavior before recommending provider roles."
+}
+STYLE_KEYS=("genre","pulse","players","performance","arc","mix")
+WORD=re.compile(r"[^\W_]+(?:['’][^\W_]+)*",re.UNICODE)
+LABEL=re.compile(r"^\s*\[[^\]\r\n]+\]\s*$")
+def canonical(x):return json.dumps(x,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+def sha(x):return hashlib.sha256(canonical(x).encode("utf-8")).hexdigest()
+def now():return datetime.now(timezone.utc).isoformat()
+def lyric_lines(s):return [x for x in s.splitlines() if x.strip() and not LABEL.fullmatch(x)]
+def words(s):return len(WORD.findall("\n".join(lyric_lines(s))))
+def measure(s,metric):return words(s) if metric=="words" else len(lyric_lines(s))
+def normalized(s):return "".join(x for x in unicodedata.normalize("NFKC",s).casefold() if unicodedata.category(x)!="Cf")
+def bounded(s,n,name,required=True):
+    if not isinstance(s,str) or len(s)>n or (required and not s.strip()):raise ValueError("invalid "+name)
+    return s
+def string_list(xs,n,name):
+    if not isinstance(xs,list) or len(xs)>n:raise ValueError("invalid "+name)
+    return [bounded(x,500,name) for x in xs]
+def knowledge_pins(root=ROOT):
+    s=Store(root);out=[]
+    for rid,g in GUIDANCE.items():
+        r=s.get(rid)
+        if r["status"]!="reviewed":raise ValueError("unreviewed knowledge: "+rid)
+        out.append({"id":rid,"revision":r["revision"],"sha256":sha(r),"guidance":g})
+    return out
+def make_manifest(brief,mode,source,protected,ratio,tolerance,forbidden,editable_lines=None,compression_metric="words",revision_mode=None):
+    if mode not in ("compose","revise","compress","style"):raise ValueError("invalid mode")
+    bounded(brief,8000,"brief");bounded(source,50000,"source",mode in ("revise","compress"))
+    protected=string_list(protected,100,"protected lines");forbidden=string_list(forbidden,100,"forbidden terms")
+    if len(set(protected))!=len(protected) or any(x not in source.splitlines() for x in protected):raise ValueError("protected lines must be distinct exact source lines")
+    if mode in ("compose","style") and (source or protected or editable_lines is not None):raise ValueError("source/scope only for revision")
+    if compression_metric not in ("words","lines"):raise ValueError("unsupported compression metric; audio duration not measured")
+    if editable_lines is not None:
+        if not isinstance(editable_lines,list) or not editable_lines or any(type(i) is not int or not 1<=i<=len(source.splitlines()) for i in editable_lines) or len(set(editable_lines))!=len(editable_lines):raise ValueError("invalid editable lines")
+    if mode=="compress":
+        if type(ratio) not in (int,float) or not math.isfinite(ratio) or not 0<ratio<1:raise ValueError("compression target required")
+        if type(tolerance) not in (int,float) or not math.isfinite(tolerance) or not 0<=tolerance<=.15 or measure(source,compression_metric)==0:raise ValueError("invalid tolerance/source")
+    elif ratio is not None:raise ValueError("ratio only for compression")
+    if revision_mode is not None and (revision_mode not in REVISION_MODES or mode not in ("revise","compress")):raise ValueError("invalid revision mode")
+    if revision_mode=="compression" and mode!="compress":raise ValueError("use compress with a target")
+    return {"brief":brief,"mode":mode,"source":source,"protected":protected,"ratio":ratio,"tolerance":tolerance,"forbidden":forbidden,"editable_lines":editable_lines,"compression_metric":compression_metric,"revision_mode":revision_mode or ("compression" if mode=="compress" else "meaning-preserving" if mode=="revise" else None),"metric":compression_metric+"-excluding-pure-section-labels/v1","workflow":VERSION}
+def validate(m,p):
+    lyrics,style,exclude,title=(p[k] for k in ("lyrics","style","exclude","title"))
+    checks=[]
+    def check(id,ok,observed,expected):checks.append({"id":id,"passed":bool(ok),"observed":observed,"expected":expected})
+    count=words(lyrics);base=words(m["source"])
+    check("nonempty_lyrics",lyrics=="" if m["mode"]=="style" else count>0,count,"zero for style-only; otherwise >0")
+    check("style_length",0<len(style)<=1000,len(style),"1-1000 characters (local policy)")
+    check("standalone_style",not re.search(r"\b(same as above|as discussed|previous version|prior chat|see above)\b",normalized(style)),style,"self-contained description")
+    old=[x for x in m["source"].splitlines() if x in m["protected"]];new=[x for x in lyrics.splitlines() if x in m["protected"]]
+    check("protected_lines",old==new,new,old)
+    ok,bad=scope_check(m["source"],lyrics,m.get("editable_lines"));check("editable_scope",ok,bad,[])
+    if m["mode"]=="compress":
+        metric=m.get("compression_metric","words");a=measure(lyrics,metric);b=measure(m["source"],metric);actual=a/b
+        check("compression",abs(actual-m["ratio"])<=m["tolerance"]+1e-12,actual,{"target":m["ratio"],"tolerance":m["tolerance"],"metric":metric,"source_count":b,"candidate_count":a})
+    hay=normalized("\n".join((title,lyrics,style,exclude)))
+    leaks=[x for x in m["forbidden"] if re.search(r"(?<!\w)"+re.escape(normalized(x))+r"(?!\w)",hay)]
+    check("forbidden_terms",not leaks,leaks,[])
+    return {"checks":checks,"pass":all(x["passed"] for x in checks),"word_count":count,"source_words":base,"observations":lyric_observations(lyrics),"advisory":"Text-only checks. Meaning, originality, rhyme, musical fit and artistry remain attributed judgments; no audio alignment or Suno result tested."}
+@contextmanager
+def transaction(db):
+    with closing(sqlite3.connect(db,timeout=10,isolation_level=None)) as c:
+        c.row_factory=sqlite3.Row;c.execute("PRAGMA foreign_keys=ON");c.execute("BEGIN IMMEDIATE")
+        try:yield c;c.commit()
+        except BaseException:c.rollback();raise
+
+class Studio:
+    def __init__(self,db,pin_loader=knowledge_pins):
+        self.db=Path(db);self.db.parent.mkdir(parents=True,exist_ok=True);self.pin_loader=pin_loader
+        with transaction(self.db) as c:
+            c.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,manifest_hash TEXT NOT NULL,pins TEXT NOT NULL,pins_hash TEXT NOT NULL,created TEXT NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS candidates(id TEXT PRIMARY KEY,run_id TEXT NOT NULL REFERENCES runs(id),package TEXT NOT NULL,package_hash TEXT NOT NULL,validation TEXT NOT NULL,created TEXT NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,run_id TEXT NOT NULL REFERENCES runs(id),kind TEXT NOT NULL,data TEXT NOT NULL,created TEXT NOT NULL)")
+    def event(self,c,r,kind,data):
+        c.execute("INSERT INTO events(run_id,kind,data,created) VALUES(?,?,?,?)",(r,kind,canonical(data),now()))
+    def _events(self,c,rid,kind=None):
+        q="SELECT * FROM events WHERE run_id=?";args=[rid]
+        if kind:q+=" AND kind=?";args.append(kind)
+        return [{"seq":r["seq"],"kind":r["kind"],"data":json.loads(r["data"]),"at":r["created"]} for r in c.execute(q+" ORDER BY seq",args)]
+    def start(self,brief,mode="compose",source="",protected=None,ratio=None,tolerance=.03,forbidden=None,editable_lines=None,compression_metric="words",revision_mode=None):
+        m=make_manifest(brief,mode,source,protected if protected is not None else [],ratio,tolerance,forbidden if forbidden is not None else [],editable_lines,compression_metric,revision_mode)
+        pins=self.pin_loader()
+        if not pins:raise ValueError("knowledge unavailable")
+        rid=uuid.uuid4().hex
+        with transaction(self.db) as c:
+            c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",(rid,canonical(m),sha(m),canonical(pins),sha(pins),now()))
+            self.event(c,rid,"intent_created",{"manifest_hash":sha(m),"pins_hash":sha(pins)})
+        return {"run_id":rid,"workflow":VERSION,"manifest":m,"manifest_sha256":sha(m),"knowledge":pins,"required_stages":required_stages(mode),"required_reviews":required_reviews(mode),"next":"Record applicable creative stages in dependency order."}
+    def _load(self,c,rid,current=True):
+        r=c.execute("SELECT * FROM runs WHERE id=?",(rid,)).fetchone()
+        if r is None:raise ValueError("unknown run")
+        m=json.loads(r["manifest"]);pins=json.loads(r["pins"])
+        if sha(m)!=r["manifest_hash"] or sha(pins)!=r["pins_hash"]:raise ValueError("stored manifest integrity")
+        if current and (m.get("workflow")!=VERSION or sha(self.pin_loader())!=r["pins_hash"]):raise ValueError("workflow/knowledge revision changed; history retained; start new run")
+        return m,pins,r["manifest_hash"]
+    def _stages(self,c,rid,m):
+        order=required_stages(m["mode"]);active={}
+        for e in self._events(c,rid,"creative_stage"):
+            d=e["data"];stage=d["stage"]
+            if stage not in order:raise ValueError("invalid stage history")
+            payload=d["payload"];check_schema(payload,SCHEMAS[stage])
+            prev={k:active[k]["sha256"] for k in order[:order.index(stage)] if k in active}
+            if len(prev)!=order.index(stage) or d["dependencies"]!=prev or sha({k:v for k,v in d.items() if k!="sha256"})!=d["sha256"]:raise ValueError("stage history integrity")
+            for k in order[order.index(stage):]:active.pop(k,None)
+            active[stage]=d
+        return active
+    def record_stage(self,rid,stage,payload,actor="conversation-assistant",model="unknown"):
+        bounded(actor,200,"actor");bounded(model,200,"model")
+        if stage not in SCHEMAS:raise ValueError("invalid stage")
+        check_schema(payload,SCHEMAS[stage])
+        if stage=="plan" and len(payload["branches"])==1 and not payload["single_branch_reason"].strip():raise ValueError("single branch requires reason")
+        with transaction(self.db) as c:
+            m,_,_=self._load(c,rid);order=required_stages(m["mode"]);active=self._stages(c,rid,m)
+            if stage not in order:raise ValueError("stage not applicable")
+            prior=order[:order.index(stage)]
+            if any(k not in active for k in prior):raise ValueError("required prior stage missing")
+            d={"stage":stage,"payload":payload,"dependencies":{k:active[k]["sha256"] for k in prior},"actor":actor,"model":model,"receipt_id":uuid.uuid4().hex}
+            d["sha256"]=sha(d);self.event(c,rid,"creative_stage",d)
+        return {"run_id":rid,"stage":stage,"artifact_sha256":d["sha256"],"state":"recorded","provenance":"caller-declared creative artifact"}
+    def _raw_candidate(self,c,rid,cid):
+        r=c.execute("SELECT * FROM candidates WHERE run_id=? AND id=?",(rid,cid)).fetchone()
+        if not r:raise ValueError("unknown candidate for run")
+        p=json.loads(r["package"])
+        if sha(p)!=r["package_hash"]:raise ValueError("candidate integrity")
+        return p,json.loads(r["validation"]),r["package_hash"]
+    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown"):
+        bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(exclude,2000,"exclude",False);bounded(model,200,"model")
+        if writer not in ("declared_external","synthetic_fixture"):raise ValueError("invalid writer provenance")
+        if not isinstance(style_parts,dict) or set(style_parts)!=set(STYLE_KEYS):raise ValueError("six style fields required")
+        style="; ".join(bounded(style_parts[k],1000,k).strip() for k in STYLE_KEYS)
+        with transaction(self.db) as c:
+            m,pins,mh=self._load(c,rid);active=self._stages(c,rid,m);order=required_stages(m["mode"])
+            if any(k not in active for k in order):raise ValueError("creative planning incomplete")
+            if m["mode"]=="style" and lyrics:raise ValueError("style-only must not invent lyrics")
+            branches=[x["name"] for x in active["plan"]["payload"]["branches"]]
+            if branch is not None and branch not in branches:raise ValueError("unknown branch")
+            p={"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"style_parts":style_parts,"writer":writer,"model":model,"manifest_sha256":mh,"workflow":VERSION,"stage_refs":{k:active[k]["sha256"] for k in order},"branch":branch or branches[0],"parent_candidate_id":parent_candidate_id,"revision_note":revision_note}
+            if parent_candidate_id is not None:
+                bounded(revision_note,8000,"revision note")
+                parent,_,_=self._raw_candidate(c,rid,parent_candidate_id)
+                if all(parent.get(k)==p[k] for k in ("title","lyrics","style","exclude")):raise ValueError("identical revision")
+                p["diff"]=revision_diff(parent["lyrics"],lyrics)
+            else:p["diff"]=revision_diff(m["source"],lyrics) if m["source"] else None
+            v=validate(m,p);cid=uuid.uuid4().hex;ph=sha(p)
+            c.execute("INSERT INTO candidates VALUES(?,?,?,?,?,?)",(cid,rid,canonical(p),ph,canonical(v),now()))
+            self.event(c,rid,"candidate_checked",{"candidate_id":cid,"package_sha256":ph,"pass":v["pass"],"writer":writer})
+        return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"validation":v,"draft":p,"package":None}
+    def _candidate(self,c,rid,cid):
+        m,pins,mh=self._load(c,rid);p,stored,ph=self._raw_candidate(c,rid,cid)
+        active=self._stages(c,rid,m);order=required_stages(m["mode"])
+        if p.get("manifest_sha256")!=mh or any(k not in active for k in order) or p.get("stage_refs")!={k:active[k]["sha256"] for k in order}:raise ValueError("candidate context stale")
+        v=validate(m,p)
+        if v!=stored:raise ValueError("validation drift")
+        if not v["pass"]:raise ValueError("hard constraints failed")
+        return p,v,ph,pins,m
+    def _reviews(self,c,rid,cid,ph):
+        out={}
+        for e in self._events(c,rid,"candidate_review"):
+            d=e["data"]
+            if d.get("candidate_id")!=cid:continue
+            if d.get("package_sha256")!=ph or sha({k:v for k,v in d.items() if k!="sha256"})!=d.get("sha256") or d["dimension"] in out:raise ValueError("review integrity")
+            out[d["dimension"]]=d
+        return out
+    def critique_context(self,rid,cid,dimension):
+        with transaction(self.db) as c:
+            p,v,ph,pins,m=self._candidate(c,rid,cid)
+            if dimension not in required_reviews(m["mode"]):raise ValueError("dimension not applicable")
+            stages=self._stages(c,rid,m)
+            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"topics":TOPICS[dimension],"brief":m["brief"],"intent":stages["intent"]["payload"],"concept":stages.get("concept",{}).get("payload"),"candidate":{k:p[k] for k in ("title","lyrics","style","exclude")},"hard_checks":v,"instruction":"Review this exact text and brief; literal quote anchors, concrete effect/action for each topic; retain or revise. Declare independence truthfully."}
+    def record_review(self,rid,cid,package_sha256,dimension,findings,recommendation,reviewer="conversation-assistant",model="unknown",independent=False):
+        bounded(reviewer,200,"reviewer");bounded(model,200,"model")
+        if recommendation not in ("retain","revise") or type(independent) is not bool:raise ValueError("invalid review")
+        if not isinstance(findings,list) or not findings:raise ValueError("findings required")
+        for f in findings:check_schema(f,FINDING_SCHEMA)
+        with transaction(self.db) as c:
+            p,v,ph,pins,m=self._candidate(c,rid,cid)
+            if ph!=package_sha256 or dimension not in required_reviews(m["mode"]):raise ValueError("review target mismatch")
+            if len(findings)!=len(TOPICS[dimension]) or {f["topic"] for f in findings}!=set(TOPICS[dimension]):raise ValueError("incomplete review topics")
+            if any(not any(f["quote"] in p[k] for k in ("title","lyrics","style","exclude")) for f in findings):raise ValueError("unanchored review")
+            if dimension in self._reviews(c,rid,cid,ph):raise ValueError("review immutable; revise candidate instead")
+            d={"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"findings":findings,"recommendation":recommendation,"reviewer":reviewer,"model":model,"independence":"caller-declared independent; not verified" if independent else "self-review or unspecified; not independent"}
+            d["sha256"]=sha(d);self.event(c,rid,"candidate_review",d)
+        return d
+    def _eligible(self,c,rid,cid):
+        p,v,ph,pins,m=self._candidate(c,rid,cid);reviews=self._reviews(c,rid,cid,ph)
+        if any(k not in reviews or reviews[k]["recommendation"]!="retain" for k in required_reviews(m["mode"])):raise ValueError("required reviews missing or request revision")
+        return p,v,ph,pins,m,reviews
+    def package(self,rid,cid):
+        with transaction(self.db) as c:
+            p,v,ph,pins,m,reviews=self._eligible(c,rid,cid)
+            selected=any(e["data"].get("package_sha256")==ph and e["data"].get("candidate_id")==cid for e in self._events(c,rid,"creator_selection_declared"))
+            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"status":"creator_selection_declared" if selected else "validated_draft","package":p,"validation":v,"reviews":reviews,"knowledge":[{"id":x["id"],"revision":x["revision"],"sha256":x["sha256"]} for x in pins],"generation":"not_sent_to_Suno"}
+    def select(self,rid,cid,package_sha256,confirmation):
+        if confirmation!="I approve this exact package":raise ValueError("explicit creator approval required")
+        with transaction(self.db) as c:
+            p,v,ph,pins,m,reviews=self._eligible(c,rid,cid)
+            if ph!=package_sha256:raise ValueError("approval hash mismatch")
+            if not any(e["data"].get("candidate_id")==cid and e["data"].get("package_sha256")==ph for e in self._events(c,rid,"creator_selection_declared")):self.event(c,rid,"creator_selection_declared",{"candidate_id":cid,"package_sha256":ph,"authority":"local caller declaration, not authenticated identity"})
+        return self.package(rid,cid)
+    def feedback(self,rid,cid,package_sha256,payload,outcome=None,scope="song"):
+        if scope!="song":raise ValueError("canonical learning requires existing reviewed proposal workflow")
+        check_schema(payload,FEEDBACK_SCHEMA)
+        if outcome is not None:check_schema(outcome,OUTCOME_SCHEMA)
+        with transaction(self.db) as c:
+            self._load(c,rid,False);p,v,ph=self._raw_candidate(c,rid,cid)
+            if ph!=package_sha256:raise ValueError("feedback hash mismatch")
+            d={"candidate_id":cid,"package_sha256":ph,"feedback":payload,"outcome":outcome,"scope":scope,"authority":"caller-declared"}
+            self.event(c,rid,"creator_feedback",d)
+        return d
+    def get_run(self,rid):
+        with transaction(self.db) as c:
+            m,pins,mh=self._load(c,rid,False);events=self._events(c,rid);rows=[]
+            for r in c.execute("SELECT id FROM candidates WHERE run_id=? ORDER BY created,id",(rid,)):
+                p,v,ph=self._raw_candidate(c,rid,r["id"]);rows.append({"candidate_id":r["id"],"package_sha256":ph,"draft":p,"validation":v,"reviews":self._reviews(c,rid,r["id"],ph)})
+            try:current=m.get("workflow")==VERSION and sha(self.pin_loader())==sha(pins)
+            except Exception:current=False
+            active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
+            return {"run_id":rid,"manifest":m,"knowledge":pins,"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows}
+    def compare(self,rid):
+        run=self.get_run(rid)
+        return {"run_id":rid,"current":run["current"],"candidates":run["candidates"],"note":"Compare actual drafts, hard checks and attributed reviews; no automatic artistic ranking."}
+
+def main():
+    parser=argparse.ArgumentParser(description="Local songwriting studio; JSON requests, no provider calls.")
+    parser.add_argument("operation",choices=["start","record_stage","submit","critique_context","record_review","package","select","feedback","get_run","compare"]);parser.add_argument("request",type=Path)
+    args=parser.parse_args();s=Studio(ROOT/"studio"/"runs.sqlite3")
+    print(json.dumps(getattr(s,args.operation)(**json.loads(args.request.read_text(encoding="utf-8"))),ensure_ascii=False,indent=2))
+if __name__=="__main__":main()
