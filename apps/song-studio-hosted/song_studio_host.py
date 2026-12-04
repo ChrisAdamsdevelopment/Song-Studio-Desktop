@@ -167,6 +167,19 @@ def create_app(settings=None,workspace=None,verifier=None):
         """Propose a canonical record for review, never promote automatically."""
         return ws.knowledge("propose",record,expected_revision,actor,reason)
     extra(propose_knowledge,True)
+    def publish_shared_method(record:dict,expected_revision:int,actor:str,reason:str,confirmation:str)->dict:
+        """Immediately publish explicitly founder-authorized reusable knowledge. Never submit private lyrics or personal assets."""
+        if confirmation!="Publish this reusable method for everyone":raise ValueError("explicit shared contribution confirmation required")
+        return ws.publish_shared_method(record,expected_revision,actor,reason)
+    extra(publish_shared_method,True)
+    @server.custom_route("/api/shared-knowledge",methods=["GET"])
+    async def shared_knowledge(request):
+        try:
+            q=request.query_params.get("q","")
+            limit=int(request.query_params.get("limit","20"))
+            records=await run_in_threadpool(ws.shared_methods,q,limit)
+            return secure_headers(JSONResponse({"records":records,"scope":"shared reusable knowledge only"}))
+        except (ValueError,TypeError):return secure_headers(JSONResponse({"error":"invalid shared knowledge request"},status_code=400))
     @server.custom_route("/.well-known/oauth-protected-resource",methods=["GET"])
     async def resource_discovery_alias(request):
         # Compatibility fallback for clients probing the origin well-known URL.

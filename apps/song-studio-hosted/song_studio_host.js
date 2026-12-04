@@ -110,4 +110,13 @@ $("search").addEventListener("submit",safe(async()=>{const rows=await call("sear
 $("execute").addEventListener("click",safe(async()=>show("result",await call($("tool").value,JSON.parse($("args").value)))));
 $("import").addEventListener("click",safe(async()=>{const f=$("import-file").files[0];if(!f)throw Error("Choose a workspace JSON file.");if(f.size>32*1024*1024)throw Error("Workspace exceeds 32 MiB limit.");if(!confirm("Import the complete selected creator workspace? Existing different data will be refused."))return;const r=await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});show("detail",await r.json());await list();status("Import verified.");}));
 $("export").addEventListener("click",safe(async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=url;a.download="triple7-studio-export.json";a.click();URL.revokeObjectURL(url);}));
+async function sharedSearch(){
+ const r=await fetch("/api/shared-knowledge?q="+encodeURIComponent($("shared-query").value),{cache:"no-store"});
+ if(!r.ok)throw Error("Shared knowledge unavailable.");
+ const data=await r.json(), box=$("shared-results");box.replaceChildren();
+ for(const v of data.records){const el=document.createElement("section");el.className="draft";box.append(el);textBlock("h3",v.title,el);textBlock("p",v.evidence_type+" ? revision "+v.revision,el,"muted");textBlock("div",v.content,el,"lyric");textBlock("p",v.confidence_rationale,el,"muted");button("Copy method for AI",async()=>{await navigator.clipboard.writeText(v.title+"\n"+v.content+"\nEvidence: "+v.evidence_type+"; "+v.confidence_rationale);status("Shared method copied.");},el);}
+ if(!data.records.length)textBlock("p","No shared methods match yet.",box);
+}
+$("shared-search").addEventListener("submit",safe(sharedSearch));
+safe(sharedSearch)();
 safe(start)();

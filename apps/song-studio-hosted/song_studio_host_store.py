@@ -159,6 +159,36 @@ class Workspace:
                 result=getattr(store,op)(*args,**kwargs)
                 if op=="propose":self._save(c,export_workspace(root,studio.db))
                 return result
+    def publish_shared_method(self,record,expected,actor,reason):
+        # Explicit founder-authorized, sanitized reusable records only.
+        if not isinstance(record,dict) or record.get("visibility")!="shared" or record.get("type") not in ("source","knowledge") or record.get("status")!="reviewed":
+            raise ValueError("explicit shared source or method required")
+        if len(encode(record))>24000:raise ValueError("shared record too large")
+        with self.transaction() as c:
+            with materialize(self._load(c)) as (root,store,studio):
+                proposal=store.propose(record,expected,actor,reason)
+                receipt=store.promote(proposal["proposal_id"],"authenticated-founder","Explicit founder-authorized shared contribution; evidence class retained")
+                saved=store.get(receipt["id"],receipt["revision"],shared_only=True)
+                self._save(c,export_workspace(root,studio.db))
+                return {**receipt,"state":"published","sha256":hashlib.sha256(encode(saved)).hexdigest()}
+    def shared_methods(self,query="",limit=20):
+        if not isinstance(query,str) or len(query)>300 or type(limit) is not int or not 1<=limit<=50:
+            raise ValueError("invalid shared search")
+        # Only explicitly shared current records. Never serialize private details,
+        # journal, inbox, assets, paths, source locators, owner identity or runs.
+        with self.transaction() as c:
+            bundle=self._load(c)
+            latest={}
+            for r in bundle["records"]:
+                if r["id"] not in latest or r["revision"]>latest[r["id"]]["revision"]:latest[r["id"]]=r
+            result=[]
+            words=query.casefold().split()
+            for r in latest.values():
+                if r["visibility"]!="shared" or r["status"]!="reviewed" or r["type"] not in ("source","knowledge"):continue
+                hay=(r["title"]+" "+r["content"]+" "+" ".join(r["tags"])).casefold()
+                if not all(w in hay for w in words):continue
+                result.append({k:r[k] for k in ("id","revision","title","content","evidence_type","platform","model_version","confidence_rationale","updated_at")})
+            return sorted(result,key=lambda r:r["id"])[:limit]
     def list_runs(self,limit=100):
         if type(limit) is not int or not 1<=limit<=100:raise ValueError("invalid limit")
         b=self.export_bundle()
