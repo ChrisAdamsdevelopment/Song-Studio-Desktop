@@ -81,9 +81,18 @@ class DiscoveryOnly:
             ok=isinstance(obj,dict) and obj.get("jsonrpc")=="2.0" and obj.get("method") in PUBLIC_METHODS
             if ok:
                 params=obj.get("params",{})
+                # Permit standard metadata and optional pagination on discovery
+                # only. The method allowlist still excludes every workspace call.
+                if params is None:
+                    params={}
+                allowed={"_meta"}
                 if obj["method"]=="initialize":
-                    ok=isinstance(params,dict) and set(params)<={"protocolVersion","capabilities","clientInfo","extensions"}
-                else:ok=params in ({},None)
+                    allowed|={"protocolVersion","capabilities","clientInfo","extensions"}
+                elif obj["method"]=="tools/list":
+                    allowed.add("cursor")
+                ok=(isinstance(params,dict) and set(params)<=allowed
+                    and ("_meta" not in params or isinstance(params["_meta"],dict))
+                    and ("cursor" not in params or params["cursor"] is None or isinstance(params["cursor"],str)))
         except (ValueError,TypeError):ok=False
         if not ok:return await self.protected(scope,receive,send)
         forwarded=False
@@ -158,6 +167,11 @@ def create_app(settings=None,workspace=None,verifier=None):
         """Propose a canonical record for review, never promote automatically."""
         return ws.knowledge("propose",record,expected_revision,actor,reason)
     extra(propose_knowledge,True)
+    @server.custom_route("/.well-known/oauth-protected-resource",methods=["GET"])
+    async def resource_discovery_alias(request):
+        # Compatibility fallback for clients probing the origin well-known URL.
+        # The exact resource remains /mcp; no token or private data is returned.
+        return secure_headers(JSONResponse({"resource":s.resource,"authorization_servers":[s.issuer],"scopes_supported":[SCOPE],"bearer_methods_supported":["header"]}))
     @server.custom_route("/healthz",methods=["GET"])
     async def health(request):return JSONResponse({"status":"ok","auth_configured":True})
     @server.custom_route("/api/config",methods=["GET"])
