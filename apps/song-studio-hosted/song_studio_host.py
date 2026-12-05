@@ -156,6 +156,10 @@ def create_app(settings=None,workspace=None,verifier=None):
         """Save the creator's editable project draft, separately from reviewed AI candidates. Read resume_song first and use its working_copy revision; preserve unchanged fields. No generation."""
         return ws.save_working_copy(run_id,expected_revision,title,lyrics,style,exclude,reference_notes,source_candidate_id)
     extra(save_song_working_copy,True)
+    def set_song_history_archived(run_id:str,entry_ids:list[str],archived:bool=True)->dict:
+        """Archive or unarchive selected historical saved revisions or candidates. IDs are saved:REVISION or candidate:ID. Never deletes history or archives the current working version."""
+        return ws.call("set_history_archived",run_id,entry_ids,archived)
+    extra(set_song_history_archived,True)
     @extra
     def list_song_runs(limit:int=100)->list[dict]:
         """List the authenticated creator's saved songs."""

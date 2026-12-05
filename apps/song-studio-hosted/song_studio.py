@@ -260,6 +260,19 @@ class Studio:
             data={"revision":expected_revision+1,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"updated_at":now(),"source_candidate_id":source_candidate_id if source_candidate_id is not None else previous.get("source_candidate_id")}
             self.event(c,rid,"working_copy_saved",data)
         return data
+    def set_history_archived(self,rid,entry_ids,archived):
+        if type(archived) is not bool or not isinstance(entry_ids,list) or not 1<=len(entry_ids)<=200 or any(not isinstance(x,str) for x in entry_ids) or len(set(entry_ids))!=len(entry_ids):
+            raise ValueError("invalid history selection")
+        with transaction(self.db) as c:
+            m,_,_=self._load(c,rid,False)
+            current=self._working_copy(c,rid,m)
+            ids={"saved:"+str(e["data"]["revision"]) for e in self._events(c,rid,"working_copy_saved")}
+            ids.update("candidate:"+r["id"] for r in c.execute("SELECT id FROM candidates WHERE run_id=?",(rid,)))
+            active="saved:"+str(current["revision"]) if current["revision"] else "candidate:"+str(current.get("source_candidate_id"))
+            if not set(entry_ids)<=ids or (archived and active in entry_ids):
+                raise ValueError("unknown history entry or current version selected")
+            self.event(c,rid,"history_visibility",{"entry_ids":entry_ids,"archived":archived})
+        return {"run_id":rid,"entry_ids":entry_ids,"archived":archived}
     def get_run(self,rid):
         with transaction(self.db) as c:
             m,pins,mh=self._load(c,rid,False);events=self._events(c,rid);rows=[]
