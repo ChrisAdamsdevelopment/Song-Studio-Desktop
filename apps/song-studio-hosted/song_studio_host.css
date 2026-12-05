@@ -2,3 +2,25 @@
 
 /* Creator history: current and alternate versions share one readable timeline. */
 .history-list{display:grid;gap:14px;margin-top:18px}.history-entry{padding:18px;border:1px solid var(--line,#36404d);border-radius:14px;background:var(--panel,#18212c)}.history-current{border:1px solid #6bbd9a;border-left:4px solid #6bbd9a}.history-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.history-head h3{margin:0}.history-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;margin:12px 0;padding:12px;border-radius:8px;background:rgba(128,128,128,.08)}.history-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.history-full{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto}.toolbar button[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:2px}@media(max-width:680px){.history-compare{grid-template-columns:1fr}.history-head{flex-direction:column}}
+
+/* Distinct creative rooms. Future artwork lives in the hero's background slot. */
+body[data-view="lyrics"]{--room:#e2ba92;--room-rgb:226,186,146;--room-icon:"¶"}
+body[data-view="style"]{--room:#9bd9ed;--room-rgb:155,217,237;--room-icon:"∿"}
+body[data-view="references"]{--room:#a7d6b3;--room-rgb:167,214,179;--room-icon:"◎"}
+body[data-view="versions"]{--room:#e5b4d9;--room-rgb:229,180,217;--room-icon:"≋"}
+body[data-view="library"]{--room:#b6c4f3;--room-rgb:182,196,243;--room-icon:"◇"}
+body[data-view="new"]{--room:#eccf8c;--room-rgb:236,207,140;--room-icon:"＋"}
+body[data-view="overview"]{--room:#c9b6ff;--room-rgb:201,182,255;--room-icon:"♫"}
+body[data-view="songs"]{--room:#c9b6ff;--room-rgb:201,182,255;--room-icon:"▦"}
+body[data-view="settings"],body[data-view="tests"]{--room:#a9b5cb;--room-rgb:169,181,203;--room-icon:"⚙"}
+.page-hero{position:relative;isolation:isolate;overflow:hidden;min-height:146px;padding:26px 28px;border:1px solid rgba(var(--room-rgb,201,182,255),.24);border-left:4px solid var(--room,#c9b6ff);border-radius:16px;background:linear-gradient(105deg,rgba(var(--room-rgb,201,182,255),.12),transparent 75%),var(--panel)}
+.page-hero::after{content:var(--room-icon,"♫");position:absolute;right:22%;top:50%;transform:translateY(-50%);font-size:124px;line-height:1;color:rgba(var(--room-rgb,201,182,255),.08);pointer-events:none;z-index:-1}
+.page-hero h1{color:var(--room,var(--text));overflow-wrap:anywhere}.page-hero>div{position:relative;z-index:1}.page-hero .toolbar{margin-top:8px}.page-hero p{color:var(--text);opacity:.85}
+.tabs a.active{border-color:var(--room,var(--accent));color:var(--room,var(--accent));background:rgba(var(--room-rgb,201,182,255),.06);border-radius:8px 8px 0 0}.tabs a:hover{color:var(--room,var(--accent))}
+.breadcrumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;overflow-wrap:anywhere}.breadcrumbs a{text-decoration:underline;text-underline-offset:3px}.crumb-current{color:var(--text);font-weight:600}
+.song-notes{padding:16px;border:1px solid var(--line);border-radius:12px}.song-notes .result-text{margin-top:12px}.grid>.empty{grid-column:1/-1}
+body[data-view="lyrics"] .editor{border-color:rgba(226,186,146,.40);font-family:Georgia,serif;font-size:17px;line-height:1.8}
+body[data-view="style"] .style-editor{border-color:rgba(155,217,237,.40)}
+body[data-view="references"] .reference-result{border-left:3px solid var(--room)}
+body[data-view="versions"] .history-entry{border-left:3px solid rgba(var(--room-rgb),.3)}body[data-view="versions"] .history-current{border-left-color:var(--green)}
+@media(max-width:720px){.page-hero{min-height:124px;padding:18px}.page-hero::after{font-size:82px;right:8%}.breadcrumbs{font-size:12px}.tabs{scrollbar-width:thin}}

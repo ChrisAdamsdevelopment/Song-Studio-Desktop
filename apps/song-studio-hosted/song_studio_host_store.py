@@ -203,4 +203,8 @@ class Workspace:
         for r in rows[:limit]:
             m=json.loads(r["manifest"]); p=projects.get(r["id"],candidates.get(r["id"],{}))
             result.append({"run_id":r["id"],"created":r["created"],"mode":m["mode"],"brief":m["brief"][:160],"title":p.get("title","Untitled song"),"has_lyrics":bool(p.get("lyrics",m.get("source","")).strip()),"has_style":bool(p.get("style","").strip()),"updated_at":p.get("updated_at") or r["created"]})
+        # Keep the two known legacy QA fixtures out of the normal creator library.
+        # Exact IDs, not user-entered titles or broad keyword matching.
+        fixtures={"9e45e7247ae34861b258e131023ea70b","1212b4b1e1de4e558706625de22b0d3c"}
+        for item in result:item["test_project"]=item["run_id"] in fixtures
         return sorted(result,key=lambda r:r["updated_at"],reverse=True)
