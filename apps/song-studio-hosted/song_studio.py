@@ -243,6 +243,23 @@ class Studio:
             d={"candidate_id":cid,"package_sha256":ph,"feedback":payload,"outcome":outcome,"scope":scope,"authority":"caller-declared"}
             self.event(c,rid,"creator_feedback",d)
         return d
+    def _working_copy(self,c,rid,manifest):
+        events=self._events(c,rid,"working_copy_saved")
+        if events:return events[-1]["data"]
+        row=c.execute("SELECT id,package FROM candidates WHERE run_id=? ORDER BY created DESC,id DESC LIMIT 1",(rid,)).fetchone()
+        draft=json.loads(row["package"]) if row else {}
+        return {"revision":0,"title":draft.get("title","Untitled song"),"lyrics":draft.get("lyrics",manifest.get("source","")),"style":draft.get("style",""),"exclude":draft.get("exclude",""),"reference_notes":"","updated_at":None,"source_candidate_id":row["id"] if row else None}
+    def save_working_copy(self,rid,expected_revision,title,lyrics,style,exclude="",reference_notes="",source_candidate_id=None):
+        bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(style,1000,"style",False);bounded(exclude,2000,"exclude",False);bounded(reference_notes,16000,"reference notes",False)
+        if type(expected_revision) is not int or expected_revision<0:raise ValueError("invalid working-copy revision")
+        with transaction(self.db) as c:
+            m,_,_=self._load(c,rid,False)
+            previous=self._working_copy(c,rid,m)
+            if previous["revision"]!=expected_revision:raise ValueError("Song changed elsewhere. Reload before saving.")
+            if source_candidate_id is not None:self._raw_candidate(c,rid,source_candidate_id)
+            data={"revision":expected_revision+1,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"updated_at":now(),"source_candidate_id":source_candidate_id if source_candidate_id is not None else previous.get("source_candidate_id")}
+            self.event(c,rid,"working_copy_saved",data)
+        return data
     def get_run(self,rid):
         with transaction(self.db) as c:
             m,pins,mh=self._load(c,rid,False);events=self._events(c,rid);rows=[]
@@ -251,7 +268,7 @@ class Studio:
             try:current=m.get("workflow")==VERSION and sha(self.pin_loader())==sha(pins)
             except Exception:current=False
             active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
-            return {"run_id":rid,"manifest":m,"knowledge":pins,"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows}
+            return {"run_id":rid,"manifest":m,"knowledge":pins,"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows,"working_copy":self._working_copy(c,rid,m)}
     def compare(self,rid):
         run=self.get_run(rid)
         return {"run_id":rid,"current":run["current"],"candidates":run["candidates"],"note":"Compare actual drafts, hard checks and attributed reviews; no automatic artistic ranking."}

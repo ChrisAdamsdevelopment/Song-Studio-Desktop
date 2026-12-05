@@ -19,7 +19,7 @@ TABLES={
 DOCS=("AGENTS.md","README.md","ARCHITECTURE.md","RESEARCH_METHOD.md","CURRENT_HANDOFF.md")
 JOURNAL_SUFFIXES=frozenset((".md",".json",".jsonl",".txt",".py"))
 READS=frozenset(("get_run","compare","package","critique_context"))
-WRITES=frozenset(("start","record_stage","submit","record_review","select","feedback"))
+WRITES=frozenset(("start","record_stage","submit","record_review","select","feedback","save_working_copy"))
 
 def bounded_bundle(data):
     if not isinstance(data,dict):raise ValueError("invalid workspace format")
@@ -193,4 +193,14 @@ class Workspace:
         if type(limit) is not int or not 1<=limit<=100:raise ValueError("invalid limit")
         b=self.export_bundle()
         rows=sorted(b["songs"]["runs"],key=lambda r:r["created"],reverse=True)
-        return [{"run_id":r["id"],"created":r["created"],"mode":json.loads(r["manifest"])["mode"],"brief":json.loads(r["manifest"])["brief"][:160]} for r in rows[:limit]]
+        projects={}
+        for e in sorted(b["songs"]["events"],key=lambda e:e["seq"]):
+            if e["kind"]=="working_copy_saved":projects[e["run_id"]]=json.loads(e["data"])
+        candidates={}
+        for c in sorted(b["songs"]["candidates"],key=lambda c:(c["created"],c["id"])):
+            candidates[c["run_id"]]=json.loads(c["package"])
+        result=[]
+        for r in rows[:limit]:
+            m=json.loads(r["manifest"]); p=projects.get(r["id"],candidates.get(r["id"],{}))
+            result.append({"run_id":r["id"],"created":r["created"],"mode":m["mode"],"brief":m["brief"][:160],"title":p.get("title","Untitled song"),"has_lyrics":bool(p.get("lyrics",m.get("source","")).strip()),"has_style":bool(p.get("style","").strip()),"updated_at":p.get("updated_at") or r["created"]})
+        return sorted(result,key=lambda r:r["updated_at"],reverse=True)

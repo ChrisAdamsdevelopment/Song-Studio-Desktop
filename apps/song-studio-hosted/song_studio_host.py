@@ -152,6 +152,10 @@ def create_app(settings=None,workspace=None,verifier=None):
         """For an explicitly selected LRCLIB track, return aggregate text and LRC timing features for original songwriting. No raw lyrics, stored corpus, or verified audio analysis. Match artist/title first."""
         return lyric_reference.analyze(record_id,expected_artist,expected_title)
     extra(analyze_lrclib_reference,open_world=True)
+    def save_song_working_copy(run_id:str,expected_revision:int,title:str,lyrics:str,style:str,exclude:str="",reference_notes:str="",source_candidate_id:str|None=None)->dict:
+        """Save the creator's editable project draft, separately from reviewed AI candidates. Read resume_song first and use its working_copy revision; preserve unchanged fields. No generation."""
+        return ws.save_working_copy(run_id,expected_revision,title,lyrics,style,exclude,reference_notes,source_candidate_id)
+    extra(save_song_working_copy,True)
     @extra
     def list_song_runs(limit:int=100)->list[dict]:
         """List the authenticated creator's saved songs."""
