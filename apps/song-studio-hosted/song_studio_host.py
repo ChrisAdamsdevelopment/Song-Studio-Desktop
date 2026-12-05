@@ -19,6 +19,7 @@ from starlette.routing import Route
 from starlette.concurrency import run_in_threadpool
 from song_studio_tool_registry import register_song_tools
 from song_studio_host_store import Workspace,MAX_BYTES
+import song_studio_lyric_reference as lyric_reference
 
 SCOPE="song:studio"
 HERE=Path(__file__).resolve().parent
@@ -132,13 +133,25 @@ def create_app(settings=None,workspace=None,verifier=None):
         if token is None:raise PermissionError("OAuth access required")
         v.verify(token.token)
     register_song_tools(server,ws,lambda:ws.knowledge("pins"),authorize=authorize,local=False,scope=SCOPE)
-    def extra(fn,write=False):
+    def extra(fn,write=False,open_world=False):
         from functools import wraps
         @wraps(fn)
         def guarded(*args,**kwargs):
             authorize();return fn(*args,**kwargs)
-        server.tool(annotations=ToolAnnotations(readOnlyHint=not write,destructiveHint=False,openWorldHint=False),meta={"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]})(guarded)
+        server.tool(annotations=ToolAnnotations(readOnlyHint=not write,destructiveHint=False,openWorldHint=open_world),meta={"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]})(guarded)
         return guarded
+    @extra
+    def reference_provider_status()->dict:
+        """Report lyric reference provider configuration, never credential values."""
+        return lyric_reference.status()
+    def search_lyric_references(query:str,provider:str="lrclib",limit:int=5)->dict:
+        """Find a reference track by explicit artist/title query; this query goes to the selected external provider. Never send private drafts or briefs. Returns metadata only."""
+        return lyric_reference.search(query,provider,limit)
+    extra(search_lyric_references,open_world=True)
+    def analyze_lrclib_reference(record_id:int,expected_artist:str,expected_title:str)->dict:
+        """For an explicitly selected LRCLIB track, return aggregate text and LRC timing features for original songwriting. No raw lyrics, stored corpus, or verified audio analysis. Match artist/title first."""
+        return lyric_reference.analyze(record_id,expected_artist,expected_title)
+    extra(analyze_lrclib_reference,open_world=True)
     @extra
     def list_song_runs(limit:int=100)->list[dict]:
         """List the authenticated creator's saved songs."""
