@@ -18,7 +18,7 @@ class Memory(Workspace):
     def transaction(self):yield None
     def _load(self,c):return copy.deepcopy(self.bundle)
 class LibraryTests(unittest.TestCase):
-    def test_owner_search_pagination_and_full_record(self):
+    def test_no_research_browsing_for_any_identity(self):
         key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
         s=Settings("https://auth.example.net","https://studio.example.net",hashlib.sha256(b"fixture-owner").hexdigest(),"postgresql://fixture","fixture")
         v=OwnerVerifier(s,SimpleNamespace(get_signing_key_from_jwt=lambda t:SimpleNamespace(key=key.public_key())))
@@ -26,25 +26,17 @@ class LibraryTests(unittest.TestCase):
             n=int(time.time())
             return {"Authorization":"Bearer "+jwt.encode(dict(sub=sub,iss=s.issuer,aud=s.resource,iat=n-1,exp=n+120,scope="song:studio",azp="fixture"),key,algorithm="RS256",headers={"kid":"fixture"})}
         with TestClient(create_app(s,Memory(),v),base_url=s.origin) as c:
-            for path in ("/api/knowledge","/api/knowledge/edm-fixture-1"):
-                self.assertEqual(c.get(path).status_code,401)
-                self.assertEqual(c.get(path,headers=token("wrong")).status_code,401)
-            public=c.get("/api/shared-knowledge").json()["records"]
-            self.assertEqual([x["id"] for x in public],["edm-fixture-0"])
-            self.assertNotIn("PRIVATE CANARY",str(public))
-            h=token()
-            first=c.get("/api/knowledge?q=edm&limit=2",headers=h)
-            self.assertEqual(first.status_code,200,first.text)
-            a=first.json();b=c.get("/api/knowledge?q=edm&limit=2&offset=2",headers=h).json();d=c.get("/api/knowledge?q=edm&limit=2&offset=4",headers=h).json()
-            self.assertTrue(a["has_more"]);self.assertTrue(b["has_more"]);self.assertFalse(d["has_more"])
-            self.assertEqual(len({x["id"] for x in a["records"]+b["records"]+d["records"]}),5)
-            exact=c.get("/api/knowledge/edm-fixture-1?revision=1",headers=h)
-            self.assertEqual(exact.status_code,200);self.assertIn("PRIVATE CANARY",exact.json()["content"])
-            self.assertEqual(exact.json()["artifact_status"],"plan")
-            self.assertIn("no-store",exact.headers["cache-control"])
-            self.assertEqual(c.get("/api/knowledge/edm-fixture-1?revision=2",headers=h).status_code,404)
-            self.assertEqual(c.get("/api/knowledge?offset=-1",headers=h).status_code,400)
-            self.assertEqual(c.get("/api/knowledge?limit=100",headers=h).status_code,400)
-            recent=c.get("/api/knowledge?limit=2",headers=h).json()
-            self.assertEqual(len(recent["records"]),2)
+            for path in ("/api/knowledge","/api/knowledge/edm-fixture-1","/api/shared-knowledge"):
+                for headers in ({},token("wrong"),token()):
+                    r=c.get(path,headers=headers)
+                    self.assertEqual(r.status_code,404)
+                    self.assertNotIn("PRIVATE CANARY",r.text)
+            html=c.get("/").text
+            js=c.get("/studio.js").text
+            self.assertNotIn('href="#library"',html)
+            self.assertNotIn('Knowledge library',html)
+            self.assertNotIn('/api/shared-knowledge',js)
+            self.assertNotIn('/api/knowledge',js)
+            self.assertIn('requested==="#library"?"#songs"',js)
+            self.assertNotIn('function researchDetail(',js)
 if __name__=="__main__":unittest.main()

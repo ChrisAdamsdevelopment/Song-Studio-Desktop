@@ -1,8 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
 let config,token,seq=0,tools=[],project=null,run=null,dirty=false,viewEpoch=0,routeLock=false,loading=false,saving=false;
-let lastSongHash=sessionStorage.getItem("studio-last-song")||"",songQuery="",libraryQuery="",historyFilter="all";
-const pageNames={songs:"My songs",new:"New song",library:"Knowledge library",settings:"Settings",tests:"Test projects",overview:"Overview",lyrics:"Lyrics",style:"Style",references:"References",versions:"History"};
+let lastSongHash=sessionStorage.getItem("studio-last-song")||"",songQuery="",historyFilter="all";
+const pageNames={songs:"My songs",new:"New song",settings:"Settings",tests:"Test projects",overview:"Overview",lyrics:"Lyrics",style:"Style",references:"References",versions:"History"};
 const el=(tag,text="",cls="")=>{const n=document.createElement(tag);if(text!=="")n.textContent=text;if(cls)n.className=cls;return n};
 const add=(parent,...nodes)=>{parent.append(...nodes);return parent};
 function notice(text="",error=false){$("notice").hidden=!text;$("notice").textContent=text;$("notice").className="notice"+(error?" error":"")}
@@ -32,7 +32,7 @@ async function callback(){
  const p=JSON.parse(saved);if(p.state!==q.get("state"))throw Error("Sign-in session mismatch.");
  const r=await fetch(config.issuer+"oauth/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({grant_type:"authorization_code",client_id:config.client_id,code:q.get("code"),redirect_uri:location.origin+"/",code_verifier:p.verifier})});
  if(!r.ok)throw Error("Sign-in failed. Try again.");const obj=await r.json();if(typeof obj.access_token!=="string")throw Error("Sign-in failed.");token=obj.access_token;
- if(/^#(?:songs|new|library|settings|tests|song\/[a-f0-9]{32}(?:\/(?:lyrics|style|references|versions))?)$/.test(p.returnTo||""))history.replaceState(null,"","/"+p.returnTo)
+ if(/^#(?:songs|new|settings|tests|song\/[a-f0-9]{32}(?:\/(?:lyrics|style|references|versions))?)$/.test(p.returnTo||""))history.replaceState(null,"","/"+p.returnTo)
 }
 async function request(path,opts={}){
  if(!token)throw Error("Sign in to open your songs.");
@@ -71,7 +71,7 @@ async function save(){if(!run||!project||saving)return;saving=true;try{const tar
 function projectTop(tab){const view=tab||"overview",h=pageHero(tab?pageNames[view]:project.title||"Untitled song",tab?project.title||"Untitled song":"Your song at a glance.",btn("Save song",save,"primary"),view);const l=el("div","","toolbar");const state=el("span",dirty?"Unsaved changes":project.updated_at?"Saved":"Ready to edit","save-state"+(dirty?" unsaved":" saved"));state.id="save-state";l.append(state);if(tab)l.append(link("← Overview","#song/"+run.run_id,"small"));else l.append(link("← My songs","#songs","small"));h.firstChild.append(l);const tabs=el("nav","","tabs");tabs.setAttribute("aria-label","Song sections");for(const [key,label] of [["","Overview"],["lyrics","Lyrics"],["style","Style"],["references","References"],["versions","History"]]){const a=link(label,"#song/"+run.run_id+(key?"/"+key:""),key===tab?"active":"");if(key===tab)a.setAttribute("aria-current","page");tabs.append(a)}$("page").append(tabs)}
 function previewCard(title,key,desc){const p=panel(title,desc);const text=project[key]||"";p.append(el("div",text||"Nothing here yet. Start when you're ready.","preview"));const a=el("div","","actions");add(a,link(text?"Edit "+title.toLowerCase():"Create "+title.toLowerCase(),"#song/"+run.run_id+"/"+key,"primary"));if(text)a.append(btn("Copy",()=>copy(text,title+" copied"),"quiet"));p.append(a);return p}
 function overview(){const [b,i]=field("Project title",project.title,{max:200});i.addEventListener("input",()=>setField("title",i.value));$("page").append(b);const grid=el("div","","overview-grid");add(grid,previewCard("Lyrics","lyrics","Words, structure and performance cues."),previewCard("Style","style","Sound, instruments, vocals and production."));$("page").append(grid);const p=panel("Make your track","Copy your lyrics and sound, or keep writing.");const bar=el("div","","actions");add(bar,btn("Copy song fields",()=>copy("Lyrics\n"+project.lyrics+"\n\nStyle\n"+project.style+"\n\nExclude\n"+project.exclude,"Song fields copied"),"primary"),btn("Continue with ChatGPT",()=>handoff("Review the song as a whole and suggest targeted improvements.")),link("Song history","#song/"+run.run_id+"/versions","quiet"));p.append(bar);if(project.exclude)p.append(el("p","Exclude: "+project.exclude));$("page").append(el("div","","section-title"),p);if(run.manifest.brief){const details=el("details","","song-notes");add(details,el("summary","Song notes"),el("div",run.manifest.brief,"result-text"));$("page").append(details)}}
-async function handoff(goal,selection=""){if(dirty)await save();const text="Open Triple7 Song Studio and use resume_song for this project: "+run.run_id+". Read the saved working_copy (revision "+project.revision+"), its reference_notes, and existing candidates. "+goal+(selection?"\nSelected text: "+selection:"")+"\nUse the applicable songwriting knowledge, preserve my intent, and propose a distinct revision. Keep the existing working copy unless I explicitly ask to apply a change. If a new save tool is available, use expected_revision and preserve untouched fields. Do not start an unrelated song.";await copy(text,"ChatGPT instructions copied. Paste them into your Song Studio conversation.");const body=$("modal-body");body.replaceChildren(el("h2","Continue in ChatGPT"),el("p","Your project has been saved. Paste the copied instruction into a conversation with the Song Studio plugin. Find saved edits in History."),link("Open ChatGPT","https://chatgpt.com/","primary"));body.lastChild.target="_blank";body.lastChild.rel="noopener noreferrer";$("modal").showModal()}
+async function handoff(goal,selection=""){if(dirty)await save();const text="Open Triple7 Song Studio and use resume_song for this project: "+run.run_id+". Read the saved working_copy (revision "+project.revision+"), its reference_notes, and existing candidates. "+goal+(selection?"\nSelected text: "+selection:"")+"\nUse returned background_methods internally. Record the applicable stages, refresh the plan to retrieve current methods, then submit and review the song. In the cross-field review, anchor an actual lyric or Style quote with Knowledge <retrieved ID>: rationale, or Knowledge override: reason. Never show me research choices. Preserve my intent and propose a distinct revision. Keep the existing working copy unless I explicitly ask to apply a change. If a new save tool is available, use expected_revision and preserve untouched fields. Do not start an unrelated song.";await copy(text,"ChatGPT instructions copied. Paste them into your Song Studio conversation.");const body=$("modal-body");body.replaceChildren(el("h2","Continue in ChatGPT"),el("p","Your project has been saved. Paste the copied instruction into a conversation with the Song Studio plugin. Find saved edits in History."),link("Open ChatGPT","https://chatgpt.com/","primary"));body.lastChild.target="_blank";body.lastChild.rel="noopener noreferrer";$("modal").showModal()}
 function insertAt(input,s){const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(s,a,b,"end");input.dispatchEvent(new Event("input"));input.focus()}
 function collaboration(type,input){const p=panel("Writing tools","Select any lines you want to work on.");const actions=type==="lyrics"?[["Write a first draft","Develop original lyrics from the project's idea and reference notes."],["Refine selected lines","Refine the selected lyric passage while preserving surrounding text."],["Improve flow & rhyme","Review cadence, stresses, rhyme and breath; suggest specific improvements."],["Add vocal direction","Add useful local performance cues that serve the lyrics."]]:[["Build a style prompt","Build an original, self-contained style prompt using relevant music knowledge."],["Refine the sound","Improve the existing sound description and instrumental relationships."],["Try a different direction","Propose a distinct alternate sonic direction without replacing the current style."]];const list=el("div","","stack");for(const [label,goal] of actions)list.append(btn(label,()=>handoff(goal,input.value.substring(input.selectionStart,input.selectionEnd))));add(p,list,el("hr","","line"),link("Explore song references","#song/"+run.run_id+"/references","secondary"));if(project.reference_notes)add(p,el("h3","Reference notes"),el("div",project.reference_notes,"result-text"));return p}
 function lyrics(){const layout=el("div","","split"),p=panel("Write your lyrics","Start a verse, shape a hook, or refine a line.");const [b,input]=field("Your lyrics",project.lyrics,{rows:18,max:50000,cls:"editor",placeholder:"Start with a line, a verse, or a chorus…"});const bar=el("div","","toolbar");for(const s of ["Verse","Chorus","Bridge","Breakdown","Outro"])bar.append(btn("+ "+s,()=>insertAt(input,"\n["+s+"]\n"),"small"));bar.append(btn("+ Vocal cue",()=>insertAt(input,"\n[Vocal: ]\n[Vocal Delivery: ]\n"),"small"));p.append(bar,b);const stat=el("p","","hint");function update(){stat.textContent=input.value.trim()?input.value.trim().split(/\s+/).length+" words · "+input.value.split("\n").filter(x=>x.trim()).length+" lines":"No lyrics yet"}input.addEventListener("input",()=>{setField("lyrics",input.value);update()});update();add(p,stat,btn("Copy lyrics",()=>copy(input.value,"Lyrics copied"),"quiet"));add(layout,p,collaboration("lyrics",input));$("page").append(layout)}
@@ -136,49 +136,14 @@ function versions(){
  add(p,bar,btn("Refresh history",async()=>{if(dirty)throw Error("Save your edits before refreshing.");await route()},"quiet"),cleanup,content);$("page").append(p);draw();
 }
 async function openProject(id,tab,epoch,keep=false){if(!token)return signedOut();if(!validRun(id))throw Error("Song not found.");if(!keep||run?.run_id!==id||!project){const d=await call("resume_song",{run_id:id});if(epoch!==viewEpoch)return;run=d;project={...d.working_copy};dirty=false}if(epoch!==viewEpoch)return;lastSongHash="#song/"+id+(tab?"/"+tab:"");sessionStorage.setItem("studio-last-song",lastSongHash);const title=project.title||"Untitled song";setCrumbs([["My songs","#songs"],[title,tab?"#song/"+id:null],...(tab?[[pageNames[tab],null]]:[])]);projectTop(tab);({lyrics,style,references,versions}[tab]||overview)()}
-function researchDetail(x){
- const body=$("modal-body");body.replaceChildren(el("h2",x.title));
- if(x.artifact_status==="plan")body.append(el("p","Research plan · awaiting results","hint"));
- else if(x.artifact_status==="preview")body.append(el("p","Research notes · generation results not yet tested","hint"));
- let styles=null;const start=x.content.indexOf("\n\n[");
- if(start>=0)try{const data=JSON.parse(x.content.slice(start+2));if(Array.isArray(data)&&data.length&&data.every(v=>typeof v.style==="string"&&typeof v.exclude==="string"))styles=data}catch{}
- if(styles){
-  for(const v of styles){
-   const c=panel([v.era,v.label||v.id].filter(Boolean).join(" · ")||"Style prompt");
-   add(c,el("div",v.style,"preview"),btn("Copy style",()=>copy(v.style,"Style copied"),"small"),el("h3","Exclude"),el("div",v.exclude,"preview"),btn("Copy excludes",()=>copy(v.exclude,"Excludes copied"),"small"));body.append(c)
-  }
-  const notes=el("details");add(notes,el("summary","Complete research notes"),el("div",x.content,"preview"));body.append(notes)
- }else body.append(el("div",x.content,"preview"));
- body.append(btn("Copy research notes",()=>copy(x.content),"primary"));$("modal").showModal()
-}
-async function library(epoch){
- const own=Boolean(token);pageHero("Knowledge library",own?"Explore your research, sounds and techniques for the next song.":"Explore shared sounds, techniques and ideas.",returnLink(),"library");
- const form=el("form","","searchbar"),input=el("input");input.placeholder="Search an artist, genre or technique…";input.value=libraryQuery;input.maxLength=300;input.setAttribute("aria-label","Search knowledge");const b=el("button","Search","primary");form.append(input,b);
- const result=el("div","","grid"),nav=el("div","","actions");$("page").append(form,result,nav);
- if(!own)$("page").append(btn("Sign in to explore your research",login,"secondary"));
- let searchEpoch=0,offset=0;const size=30;
- async function search(reset=true){
-  if(reset)offset=0;const at=++searchEpoch,query=input.value.trim();libraryQuery=query;
-  result.replaceChildren(el("p","Finding techniques…"));nav.replaceChildren();
-  const r=own?await request("/api/knowledge?q="+encodeURIComponent(query)+"&limit="+size+"&offset="+offset):await fetch("/api/shared-knowledge?q="+encodeURIComponent(query),{cache:"no-store"});
-  if(!r.ok)throw Error("Knowledge library unavailable.");const data=await r.json();if(epoch!==viewEpoch||at!==searchEpoch)return;
-  result.replaceChildren();for(const x of data.records){
-   const c=panel(x.title),excerpt=own?x.excerpt:x.content;add(c,el("p",excerpt.slice(0,230)+(excerpt.length>230?"…":"")),btn("Read technique",async()=>{
-    const v=own?await (await request("/api/knowledge/"+encodeURIComponent(x.id)+"?revision="+x.revision)).json():x;
-    if(epoch!==viewEpoch||at!==searchEpoch)return;researchDetail(v)
-   }));result.append(c)
-  }
-  if(!data.records.length)result.append(el("p",own?"No matching research. Try an artist, genre or technique.":"No matching shared techniques yet."));
-  if(own){if(offset>0)nav.append(btn("Previous",()=>{offset=Math.max(0,offset-size);return search(false)},"secondary"));nav.append(el("span","Page "+(Math.floor(offset/size)+1),"hint"));if(data.has_more)nav.append(btn("Next",()=>{offset+=size;return search(false)},"secondary"))}
- }
- form.addEventListener("submit",safe(()=>search(true)));await search()
-}
 async function settings(){pageHero("Settings","Connections, backups and account settings.",returnLink(),"settings");if(!token)return signedOut();const p=panel("Connections","Check which reference services are ready.");try{const r=await call("reference_provider_status");add(p,el("p","LRCLIB: "+(r.lrclib.configured?"Ready":"Unavailable")),el("p","Genius: "+(r.genius.configured?"Configured":"Not connected")))}catch{p.append(el("p","Provider status unavailable."))}const backup=panel("Workspace backup","Download your private workspace or restore a compatible backup.");const file=el("input");file.type="file";file.accept=".json";add(backup,btn("Download backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="triple7-studio-export.json";a.click();URL.revokeObjectURL(url)}),el("hr","","line"),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup? Existing different workspace data will be refused."))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
  const diag=el("details"),summary=el("summary","Developer diagnostics");diag.append(summary,link("View test projects","#tests","secondary"));const [sb,s]=selectField("Tool",tools.map(t=>[t.name,t.name]),tools[0]?.name),[ab,args]=field("Arguments","{}",{rows:5}),out=el("pre");add(diag,sb,ab,btn("Run tool",async()=>{out.textContent=JSON.stringify(await call(s.value,JSON.parse(args.value)),null,2)}),out);$("page").append(p,el("div","","section-title"),backup,diag)}
 let previousHash="#songs";
 async function route(){
  if(routeLock)return;
- const hash=location.hash||"#songs",target=songPath(hash),prior=songPath(previousHash),sameSong=!!target&&target.id===prior?.id&&run?.run_id===target.id;
+ const requested=location.hash||"#songs";
+ const hash=requested==="#library"?"#songs":requested;if(hash!==requested)history.replaceState(null,"",hash);
+ const target=songPath(hash),prior=songPath(previousHash),sameSong=!!target&&target.id===prior?.id&&run?.run_id===target.id;
  if(saving&&hash!==previousHash){history.replaceState(null,"",previousHash);notice("Saving your song…");return}
  if(dirty&&!sameSong&&hash!==previousHash){if(!confirm("Leave without saving your song?")){history.replaceState(null,"",previousHash);return}dirty=false}
  if(dirty&&hash===previousHash)return;
@@ -187,7 +152,7 @@ async function route(){
  const path=hash.slice(1).split("/"),view=target?target.tab||"overview":path[0];
  document.body.dataset.view=view;setCrumbs([[pageNames[view]||"My songs",null]]);
  for(const a of document.querySelectorAll("[data-nav]")){const active=a.dataset.nav===(target?"songs":view==="tests"?"settings":view);a.classList.toggle("active",active);if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")}
- try{if(target)await openProject(target.id,target.tab,epoch,keep);else switch(view){case"songs":await songs(epoch);break;case"tests":await songs(epoch,true);break;case"new":newSong();break;case"library":await library(epoch);break;case"settings":await settings();break;default:go("#songs")}
+ try{if(target)await openProject(target.id,target.tab,epoch,keep);else switch(view){case"songs":await songs(epoch);break;case"tests":await songs(epoch,true);break;case"new":newSong();break;case"settings":await settings();break;default:go("#songs")}
  if(epoch===viewEpoch){document.title=(pageNames[view]||"Song Studio")+" | Triple7";window.scrollTo(0,0)}
  }catch(e){if(epoch===viewEpoch)notice(e.message,true)}finally{if(epoch===viewEpoch)loading=false}
 }

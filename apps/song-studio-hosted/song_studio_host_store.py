@@ -92,7 +92,8 @@ def materialize(bundle,*,verify_runs=False):
         def pinned_methods():
             if not pin_cache:pin_cache.append(knowledge_pins(root))
             return pin_cache[0]
-        db=root/"studio"/"runs.sqlite3";studio=Studio(db,pinned_methods)
+        from song_studio_background import retrieve
+        db=root/"studio"/"runs.sqlite3";studio=Studio(db,pinned_methods,lambda query,stage:retrieve(store,query,stage))
         with closing(sqlite3.connect(db)) as c:
             c.execute("PRAGMA foreign_keys=ON")
             for table,cols in TABLES.items():

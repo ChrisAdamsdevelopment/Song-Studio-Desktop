@@ -101,8 +101,8 @@ def transaction(db):
         except BaseException:c.rollback();raise
 
 class Studio:
-    def __init__(self,db,pin_loader=knowledge_pins):
-        self.db=Path(db);self.db.parent.mkdir(parents=True,exist_ok=True);self.pin_loader=pin_loader
+    def __init__(self,db,pin_loader=knowledge_pins,background_loader=None):
+        self.db=Path(db);self.db.parent.mkdir(parents=True,exist_ok=True);self.pin_loader=pin_loader;self.background_loader=background_loader
         with transaction(self.db) as c:
             c.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,manifest_hash TEXT NOT NULL,pins TEXT NOT NULL,pins_hash TEXT NOT NULL,created TEXT NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS candidates(id TEXT PRIMARY KEY,run_id TEXT NOT NULL REFERENCES runs(id),package TEXT NOT NULL,package_hash TEXT NOT NULL,validation TEXT NOT NULL,created TEXT NOT NULL)")
@@ -113,6 +113,22 @@ class Studio:
         q="SELECT * FROM events WHERE run_id=?";args=[rid]
         if kind:q+=" AND kind=?";args.append(kind)
         return [{"seq":r["seq"],"kind":r["kind"],"data":json.loads(r["data"]),"at":r["created"]} for r in c.execute(q+" ORDER BY seq",args)]
+    def _background(self,c,rid,m,active,stage):
+        if self.background_loader is None:return None
+        saved=self._events(c,rid,"working_copy_saved")
+        work=saved[-1]["data"] if saved else {"revision":0,"style":"","reference_notes":""}
+        context={"manifest":sha(m),"stages":{k:v["sha256"] for k,v in active.items()},"working_revision":work["revision"],"working_context":sha([work["style"],work["reference_notes"]])}
+        # No private lyric text sent to a provider; this is local server retrieval only.
+        query=" ".join([m["brief"],work["style"],work["reference_notes"]]+[canonical(v["payload"]) for v in active.values()])
+        packet=self.background_loader(query,stage)
+        if not packet["records"]:raise ValueError("background music methods unavailable")
+        return {**packet,"run_id":rid,"context":context,"receipt_sha256":sha({"run_id":rid,"context":context,"packet":packet})}
+    def _background_receipt(self,c,rid,m,active):
+        packet=self._background(c,rid,m,active,"pre_draft")
+        receipts=self._events(c,rid,"background_retrieved")
+        if not packet or not receipts or receipts[-1]["data"]!=packet:
+            raise ValueError("Refresh the song plan to retrieve current music methods before submitting")
+        return packet
     def start(self,brief,mode="compose",source="",protected=None,ratio=None,tolerance=.03,forbidden=None,editable_lines=None,compression_metric="words",revision_mode=None):
         m=make_manifest(brief,mode,source,protected if protected is not None else [],ratio,tolerance,forbidden if forbidden is not None else [],editable_lines,compression_metric,revision_mode)
         pins=self.pin_loader()
@@ -121,7 +137,8 @@ class Studio:
         with transaction(self.db) as c:
             c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",(rid,canonical(m),sha(m),canonical(pins),sha(pins),now()))
             self.event(c,rid,"intent_created",{"manifest_hash":sha(m),"pins_hash":sha(pins)})
-        return {"run_id":rid,"workflow":VERSION,"manifest":m,"manifest_sha256":sha(m),"knowledge":pins,"required_stages":required_stages(mode),"required_reviews":required_reviews(mode),"next":"Record applicable creative stages in dependency order."}
+            background=self._background(c,rid,m,{},"intent")
+        return {"background_methods":background,"run_id":rid,"workflow":VERSION,"manifest":m,"manifest_sha256":sha(m),"knowledge":pins,"required_stages":required_stages(mode),"required_reviews":required_reviews(mode),"next":"Record applicable creative stages in dependency order."}
     def _load(self,c,rid,current=True):
         r=c.execute("SELECT * FROM runs WHERE id=?",(rid,)).fetchone()
         if r is None:raise ValueError("unknown run")
@@ -152,7 +169,9 @@ class Studio:
             if any(k not in active for k in prior):raise ValueError("required prior stage missing")
             d={"stage":stage,"payload":payload,"dependencies":{k:active[k]["sha256"] for k in prior},"actor":actor,"model":model,"receipt_id":uuid.uuid4().hex}
             d["sha256"]=sha(d);self.event(c,rid,"creative_stage",d)
-        return {"run_id":rid,"stage":stage,"artifact_sha256":d["sha256"],"state":"recorded","provenance":"caller-declared creative artifact"}
+            background=self._background(c,rid,m,self._stages(c,rid,m),"pre_draft" if stage=="plan" else stage)
+            if background is not None and stage=="plan":self.event(c,rid,"background_retrieved",background)
+        return {"background_methods":background,"run_id":rid,"stage":stage,"artifact_sha256":d["sha256"],"state":"recorded","provenance":"caller-declared creative artifact"}
     def _raw_candidate(self,c,rid,cid):
         r=c.execute("SELECT * FROM candidates WHERE run_id=? AND id=?",(rid,cid)).fetchone()
         if not r:raise ValueError("unknown candidate for run")
@@ -177,6 +196,8 @@ class Studio:
                 if all(parent.get(k)==p[k] for k in ("title","lyrics","style","exclude")):raise ValueError("identical revision")
                 p["diff"]=revision_diff(parent["lyrics"],lyrics)
             else:p["diff"]=revision_diff(m["source"],lyrics) if m["source"] else None
+            if self.background_loader is not None:
+                p["background_receipt"]=self._background_receipt(c,rid,m,active)["receipt_sha256"]
             v=validate(m,p);cid=uuid.uuid4().hex;ph=sha(p)
             c.execute("INSERT INTO candidates VALUES(?,?,?,?,?,?)",(cid,rid,canonical(p),ph,canonical(v),now()))
             self.event(c,rid,"candidate_checked",{"candidate_id":cid,"package_sha256":ph,"pass":v["pass"],"writer":writer})
@@ -185,6 +206,8 @@ class Studio:
         m,pins,mh=self._load(c,rid);p,stored,ph=self._raw_candidate(c,rid,cid)
         active=self._stages(c,rid,m);order=required_stages(m["mode"])
         if p.get("manifest_sha256")!=mh or any(k not in active for k in order) or p.get("stage_refs")!={k:active[k]["sha256"] for k in order}:raise ValueError("candidate context stale")
+        if p.get("background_receipt") is not None:
+            if self._background_receipt(c,rid,m,active)["receipt_sha256"]!=p["background_receipt"]:raise ValueError("candidate research context stale")
         v=validate(m,p)
         if v!=stored:raise ValueError("validation drift")
         if not v["pass"]:raise ValueError("hard constraints failed")
@@ -213,6 +236,13 @@ class Studio:
             if ph!=package_sha256 or dimension not in required_reviews(m["mode"]):raise ValueError("review target mismatch")
             if len(findings)!=len(TOPICS[dimension]) or {f["topic"] for f in findings}!=set(TOPICS[dimension]):raise ValueError("incomplete review topics")
             if any(not any(f["quote"] in p[k] for k in ("title","lyrics","style","exclude")) for f in findings):raise ValueError("unanchored review")
+            if dimension=="cross_field" and p.get("background_receipt") is not None:
+                packet=self._background_receipt(c,rid,m,self._stages(c,rid,m))
+                valid_ids={r["id"] for r in packet["records"]}
+                actions=[f["action"] for f in findings]
+                applied=any(any(a.startswith("Knowledge "+rid+": ") and len(a.split(": ",1)[1].strip())>=12 for rid in valid_ids) for a in actions)
+                override=any(a.startswith("Knowledge override: ") and len(a.split(": ",1)[1].strip())>=20 for a in actions)
+                if not (applied or override):raise ValueError("Cross-field review requires an anchored Knowledge <retrieved ID>: rationale or Knowledge override: reason")
             if dimension in self._reviews(c,rid,cid,ph):raise ValueError("review immutable; revise candidate instead")
             d={"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"findings":findings,"recommendation":recommendation,"reviewer":reviewer,"model":model,"independence":"caller-declared independent; not verified" if independent else "self-review or unspecified; not independent"}
             d["sha256"]=sha(d);self.event(c,rid,"candidate_review",d)
@@ -281,7 +311,8 @@ class Studio:
             try:current=m.get("workflow")==VERSION and sha(self.pin_loader())==sha(pins)
             except Exception:current=False
             active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
-            return {"run_id":rid,"manifest":m,"knowledge":pins,"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows,"working_copy":self._working_copy(c,rid,m)}
+            background=self._background(c,rid,m,active,"resume") if current else None
+            return {"background_methods":background,"run_id":rid,"manifest":m,"knowledge":pins,"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows,"working_copy":self._working_copy(c,rid,m)}
     def compare(self,rid):
         run=self.get_run(rid)
         return {"run_id":rid,"current":run["current"],"candidates":run["candidates"],"note":"Compare actual drafts, hard checks and attributed reviews; no automatic artistic ranking."}

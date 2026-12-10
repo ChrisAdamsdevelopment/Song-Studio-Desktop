@@ -29,15 +29,15 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         return workflow_contract()
     @tool
     def start_song(brief:str,mode:str="compose",source:str="",protected:list[str]|None=None,ratio:float|None=None,tolerance:float=.03,forbidden:list[str]|None=None,editable_lines:list[int]|None=None,compression_metric:str="words",revision_mode:str|None=None)->dict:
-        """Create immutable intent with pinned research. Modes compose, revise, compress, style."""
+        """Create song intent and automatically retrieve applicable music methods. Use returned background_methods internally, never ask creator to choose research."""
         return studio.start(brief,mode,source,protected,ratio,tolerance,forbidden,editable_lines,compression_metric,revision_mode)
     @tool
     def record_song_stage(run_id:str,stage:str,payload:dict,actor:str="conversation-assistant",model:str="unknown")->dict:
-        """Record an actual creative artifact; changing one invalidates downstream artifacts."""
+        """Record a creative artifact; plan returns server-pinned pre-draft music methods. Apply internally before submitting. Changes invalidate downstream artifacts."""
         return studio.record_stage(run_id,stage,payload,actor,model)
     @tool
     def submit_song_candidate(run_id:str,title:str,lyrics:str,genre:str,pulse:str,players:str,performance:str,arc:str,mix:str,exclude:str="",parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,model:str="unknown")->dict:
-        """Submit a complete lyric/style candidate with linked revisions and hard checks."""
+        """Submit complete candidate after plan retrieval; use relevant returned methods. Cross-field review must anchor a Knowledge <retrieved ID>: explanation or Knowledge override: reason."""
         return studio.submit(run_id,title,lyrics,dict(genre=genre,pulse=pulse,players=players,performance=performance,arc=arc,mix=mix),exclude,parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model)
     @tool
     def get_song_critique_context(run_id:str,candidate_id:str,dimension:str)->dict:
@@ -45,7 +45,7 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         return studio.critique_context(run_id,candidate_id,dimension)
     @tool
     def record_song_review(run_id:str,candidate_id:str,package_sha256:str,dimension:str,findings:list[dict],recommendation:str,reviewer:str="conversation-assistant",model:str="unknown",independent:bool=False)->dict:
-        """Record anchored critique with all topics; revise blocks the draft. Independence is caller-declared."""
+        """Record anchored critique. For cross_field, use a finding action beginning Knowledge <retrieved ID>: rationale, or Knowledge override: reason; quote exact candidate text. Revise blocks draft."""
         return studio.record_review(run_id,candidate_id,package_sha256,dimension,findings,recommendation,reviewer,model,independent)
     @tool
     def compare_song_candidates(run_id:str)->dict:
@@ -57,7 +57,7 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         return studio.package(run_id,candidate_id)
     @tool
     def resume_song(run_id:str)->dict:
-        """Recover one private run, next stage, drafts and reviews."""
+        """Recover one private song and relevant background methods. Use methods internally; show the creator only song work."""
         return studio.get_run(run_id)
     @tool
     def record_creator_selection(run_id:str,candidate_id:str,package_sha256:str,confirmation:str)->dict:
