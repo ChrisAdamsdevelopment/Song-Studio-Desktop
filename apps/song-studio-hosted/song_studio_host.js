@@ -136,7 +136,43 @@ function versions(){
  add(p,bar,btn("Refresh history",async()=>{if(dirty)throw Error("Save your edits before refreshing.");await route()},"quiet"),cleanup,content);$("page").append(p);draw();
 }
 async function openProject(id,tab,epoch,keep=false){if(!token)return signedOut();if(!validRun(id))throw Error("Song not found.");if(!keep||run?.run_id!==id||!project){const d=await call("resume_song",{run_id:id});if(epoch!==viewEpoch)return;run=d;project={...d.working_copy};dirty=false}if(epoch!==viewEpoch)return;lastSongHash="#song/"+id+(tab?"/"+tab:"");sessionStorage.setItem("studio-last-song",lastSongHash);const title=project.title||"Untitled song";setCrumbs([["My songs","#songs"],[title,tab?"#song/"+id:null],...(tab?[[pageNames[tab],null]]:[])]);projectTop(tab);({lyrics,style,references,versions}[tab]||overview)()}
-async function library(epoch){pageHero("Knowledge library","Explore sounds, techniques and ideas for your next song.",returnLink(),"library");const form=el("form","","searchbar"),input=el("input");input.placeholder="Search a technique, genre, vocal style…";input.value=libraryQuery;input.setAttribute("aria-label","Search knowledge");const b=el("button","Search","primary");form.append(input,b);const result=el("div","","grid");$("page").append(form,result);async function search(){libraryQuery=input.value;result.replaceChildren(el("p","Finding techniques…"));const r=await fetch("/api/shared-knowledge?q="+encodeURIComponent(input.value),{cache:"no-store"});if(!r.ok)throw Error("Knowledge library unavailable.");const data=await r.json();if(epoch!==viewEpoch)return;result.replaceChildren();for(const x of data.records){const c=panel(x.title);add(c,el("p",x.content.slice(0,230)+(x.content.length>230?"…":"")),btn("Read technique",()=>{const body=$("modal-body");body.replaceChildren(el("h2",x.title),el("div",x.content,"preview"),btn("Copy technique",()=>copy(x.content),"primary"));$("modal").showModal()}));result.append(c)}if(!data.records.length)result.append(el("p","No matching shared techniques yet."))}form.addEventListener("submit",safe(search));await search()}
+function researchDetail(x){
+ const body=$("modal-body");body.replaceChildren(el("h2",x.title));
+ if(x.artifact_status==="plan")body.append(el("p","Research plan · awaiting results","hint"));
+ else if(x.artifact_status==="preview")body.append(el("p","Research notes · generation results not yet tested","hint"));
+ let styles=null;const start=x.content.indexOf("\n\n[");
+ if(start>=0)try{const data=JSON.parse(x.content.slice(start+2));if(Array.isArray(data)&&data.length&&data.every(v=>typeof v.style==="string"&&typeof v.exclude==="string"))styles=data}catch{}
+ if(styles){
+  for(const v of styles){
+   const c=panel([v.era,v.label||v.id].filter(Boolean).join(" · ")||"Style prompt");
+   add(c,el("div",v.style,"preview"),btn("Copy style",()=>copy(v.style,"Style copied"),"small"),el("h3","Exclude"),el("div",v.exclude,"preview"),btn("Copy excludes",()=>copy(v.exclude,"Excludes copied"),"small"));body.append(c)
+  }
+  const notes=el("details");add(notes,el("summary","Complete research notes"),el("div",x.content,"preview"));body.append(notes)
+ }else body.append(el("div",x.content,"preview"));
+ body.append(btn("Copy research notes",()=>copy(x.content),"primary"));$("modal").showModal()
+}
+async function library(epoch){
+ const own=Boolean(token);pageHero("Knowledge library",own?"Explore your research, sounds and techniques for the next song.":"Explore shared sounds, techniques and ideas.",returnLink(),"library");
+ const form=el("form","","searchbar"),input=el("input");input.placeholder="Search an artist, genre or technique…";input.value=libraryQuery;input.maxLength=300;input.setAttribute("aria-label","Search knowledge");const b=el("button","Search","primary");form.append(input,b);
+ const result=el("div","","grid"),nav=el("div","","actions");$("page").append(form,result,nav);
+ if(!own)$("page").append(btn("Sign in to explore your research",login,"secondary"));
+ let searchEpoch=0,offset=0;const size=30;
+ async function search(reset=true){
+  if(reset)offset=0;const at=++searchEpoch,query=input.value.trim();libraryQuery=query;
+  result.replaceChildren(el("p","Finding techniques…"));nav.replaceChildren();
+  const r=own?await request("/api/knowledge?q="+encodeURIComponent(query)+"&limit="+size+"&offset="+offset):await fetch("/api/shared-knowledge?q="+encodeURIComponent(query),{cache:"no-store"});
+  if(!r.ok)throw Error("Knowledge library unavailable.");const data=await r.json();if(epoch!==viewEpoch||at!==searchEpoch)return;
+  result.replaceChildren();for(const x of data.records){
+   const c=panel(x.title),excerpt=own?x.excerpt:x.content;add(c,el("p",excerpt.slice(0,230)+(excerpt.length>230?"…":"")),btn("Read technique",async()=>{
+    const v=own?await (await request("/api/knowledge/"+encodeURIComponent(x.id)+"?revision="+x.revision)).json():x;
+    if(epoch!==viewEpoch||at!==searchEpoch)return;researchDetail(v)
+   }));result.append(c)
+  }
+  if(!data.records.length)result.append(el("p",own?"No matching research. Try an artist, genre or technique.":"No matching shared techniques yet."));
+  if(own){if(offset>0)nav.append(btn("Previous",()=>{offset=Math.max(0,offset-size);return search(false)},"secondary"));nav.append(el("span","Page "+(Math.floor(offset/size)+1),"hint"));if(data.has_more)nav.append(btn("Next",()=>{offset+=size;return search(false)},"secondary"))}
+ }
+ form.addEventListener("submit",safe(()=>search(true)));await search()
+}
 async function settings(){pageHero("Settings","Connections, backups and account settings.",returnLink(),"settings");if(!token)return signedOut();const p=panel("Connections","Check which reference services are ready.");try{const r=await call("reference_provider_status");add(p,el("p","LRCLIB: "+(r.lrclib.configured?"Ready":"Unavailable")),el("p","Genius: "+(r.genius.configured?"Configured":"Not connected")))}catch{p.append(el("p","Provider status unavailable."))}const backup=panel("Workspace backup","Download your private workspace or restore a compatible backup.");const file=el("input");file.type="file";file.accept=".json";add(backup,btn("Download backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="triple7-studio-export.json";a.click();URL.revokeObjectURL(url)}),el("hr","","line"),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup? Existing different workspace data will be refused."))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
  const diag=el("details"),summary=el("summary","Developer diagnostics");diag.append(summary,link("View test projects","#tests","secondary"));const [sb,s]=selectField("Tool",tools.map(t=>[t.name,t.name]),tools[0]?.name),[ab,args]=field("Arguments","{}",{rows:5}),out=el("pre");add(diag,sb,ab,btn("Run tool",async()=>{out.textContent=JSON.stringify(await call(s.value,JSON.parse(args.value)),null,2)}),out);$("page").append(p,el("div","","section-title"),backup,diag)}
 let previousHash="#songs";

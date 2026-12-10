@@ -177,8 +177,9 @@ class Store:
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
         return db
-    def search(self,query="",platform=None,model=None,status="reviewed",limit=10,shared_only=False):
+    def search(self,query="",platform=None,model=None,status="reviewed",limit=10,shared_only=False,*,offset=0,recent=False):
         if type(limit) is not int or not 1<=limit<=100: fail("limit must be 1..100")
+        if type(offset) is not int or not 0<=offset<=100000 or type(recent) is not bool: fail("Invalid search page")
         if status not in STATUS|{"all"}: fail("Invalid status")
         if not isinstance(query,str) or len(query)>500: fail("Invalid query")
         words=re.findall(r"\w+",query,flags=re.UNICODE)
@@ -190,14 +191,17 @@ class Store:
             with contextlib.closing(sqlite3.connect(db)) as c:
                 if words:
                     hits=c.execute("select id from docs where docs match ? order by bm25(docs,0,3,1,2,1,1),id",(" AND ".join('"'+w+'"' for w in words),))
+                elif recent: hits=[(rid,) for rid,r in sorted(current.items(),key=lambda pair:(pair[1]["updated_at"],pair[0]),reverse=True)]
                 else: hits=c.execute("select id from docs order by id")
-                out=[]
+                out=[]; skipped=0
                 for (rid,) in hits:
                     r=current[rid]
                     if shared_only and r["visibility"]!="shared": continue
                     if status!="all" and r["status"]!=status: continue
                     if platform and r["platform"].casefold()!=platform.casefold(): continue
                     if model and r["model_version"].casefold()!=model.casefold(): continue
+                    if skipped<offset:
+                        skipped+=1; continue
                     out.append({k:r[k] for k in ("id","revision","title","type","platform","model_version","status","evidence_type","source_ids","source_revisions")}|{"excerpt":r["content"][:450],"source_warnings":[sid for sid,rev in r['source_revisions'].items() if sid not in current or current[sid]['revision']!=rev or current[sid]['status']!='reviewed']})
                     if len(out)>=limit: break
                 return out

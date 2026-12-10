@@ -223,6 +223,29 @@ def create_app(settings=None,workspace=None,verifier=None):
         header=request.headers.get("authorization","")
         if not header.startswith("Bearer "):raise PermissionError("OAuth required")
         return v.verify(header[7:])
+    @server.custom_route("/api/knowledge",methods=["GET"])
+    async def owner_knowledge_search(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            q=request.query_params.get("q","")
+            offset=int(request.query_params.get("offset","0"))
+            limit=int(request.query_params.get("limit","30"))
+            if not 1<=limit<=99:raise ValueError("Invalid limit")
+            rows=await run_in_threadpool(ws.knowledge,"search",q,None,None,"reviewed",limit+1,offset=offset,recent=True)
+            return secure_headers(JSONResponse({"records":rows[:limit],"has_more":len(rows)>limit,"offset":offset}))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except (ValueError,TypeError):return secure_headers(JSONResponse({"error":"invalid research search"},status_code=400))
+    @server.custom_route("/api/knowledge/{record_id}",methods=["GET"])
+    async def owner_knowledge_detail(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            rev=request.query_params.get("revision")
+            record=await run_in_threadpool(ws.knowledge,"get",request.path_params["record_id"],int(rev) if rev is not None else None)
+            result={k:record[k] for k in ("id","revision","title","content","type","status","evidence_type","source_ids")}
+            result["artifact_status"]=record.get("details",{}).get("artifact_status")
+            return secure_headers(JSONResponse(result))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"research record unavailable"},status_code=404))
     @server.custom_route("/api/import",methods=["POST"])
     async def upload(request):
         try:
