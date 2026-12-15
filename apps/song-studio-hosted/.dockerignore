@@ -5,3 +5,8 @@
 !*.html
 !*.css
 !*.js
+
+!cmudict.dict
+!cmudict.LICENSE.txt
+!lyric_word_rank.txt
+!lyric_data_NOTICE.txt
