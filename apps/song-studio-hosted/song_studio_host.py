@@ -26,8 +26,8 @@ HERE=Path(__file__).resolve().parent
 PUBLIC_METHODS={"initialize","tools/list","ping","notifications/initialized"}
 
 class Settings:
-    def __init__(self,issuer,origin,owner,dsn,client_id=""):
-        for url in (issuer,origin):
+    def __init__(self,issuer,origin,owner,dsn,client_id="",web_origins=()):
+        for url in (issuer,origin,*web_origins):
             u=urlsplit(url)
             if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or u.path not in ("","/") or u.port not in (None,443):
                 raise ValueError("invalid trusted HTTPS origin")
@@ -35,9 +35,11 @@ class Settings:
         self.issuer=issuer.rstrip("/")+"/";self.origin=origin.rstrip("/")
         self.resource=self.origin+"/mcp";self.owner=owner;self.dsn=dsn
         self.client_id=client_id;self.host=urlsplit(self.origin).hostname
+        self.web_origins=tuple(dict.fromkeys([self.origin,*(url.rstrip("/") for url in web_origins)]))
+        self.allowed_hosts=tuple(dict.fromkeys(h for url in self.web_origins for h in (urlsplit(url).hostname,urlsplit(url).hostname+":443")))
     @classmethod
     def from_env(cls):
-        return cls(os.getenv("SONG_STUDIO_ISSUER",""),os.getenv("SONG_STUDIO_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL",""),os.getenv("SONG_STUDIO_OWNER_SUB_SHA256",""),os.getenv("SONG_STUDIO_DATABASE_URL",""),os.getenv("SONG_STUDIO_WEB_CLIENT_ID",""))
+        return cls(os.getenv("SONG_STUDIO_ISSUER",""),os.getenv("SONG_STUDIO_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL",""),os.getenv("SONG_STUDIO_OWNER_SUB_SHA256",""),os.getenv("SONG_STUDIO_DATABASE_URL",""),os.getenv("SONG_STUDIO_WEB_CLIENT_ID",""),tuple(x.strip() for x in os.getenv("SONG_STUDIO_WEB_ORIGINS","").split(",") if x.strip()))
 
 class OwnerVerifier:
     def __init__(self,s,keys=None):
@@ -127,7 +129,7 @@ def create_app(settings=None,workspace=None,verifier=None):
             async def health(request):return JSONResponse({"status":"setup_required"})
             return Starlette(routes=[Route("/healthz",health),Route("/{path:path}",pending,methods=["GET","POST","DELETE","OPTIONS"])])
     s=settings;ws=workspace or Workspace(s.dsn,s.owner);v=verifier or OwnerVerifier(s)
-    server=FastMCP("Triple7 Song Studio",token_verifier=v,auth=AuthSettings(issuer_url=AnyHttpUrl(s.issuer),resource_server_url=AnyHttpUrl(s.resource),required_scopes=[SCOPE]),stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=[s.host,s.host+":443"],allowed_origins=[s.origin]))
+    server=FastMCP("Triple7 Song Studio",token_verifier=v,auth=AuthSettings(issuer_url=AnyHttpUrl(s.issuer),resource_server_url=AnyHttpUrl(s.resource),required_scopes=[SCOPE]),stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=list(s.allowed_hosts),allowed_origins=list(s.web_origins)))
     def authorize():
         token=get_access_token()
         if token is None:raise PermissionError("OAuth access required")
