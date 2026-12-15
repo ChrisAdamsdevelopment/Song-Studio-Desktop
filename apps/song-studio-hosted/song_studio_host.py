@@ -125,7 +125,7 @@ def create_app(settings=None,workspace=None,verifier=None):
         try:settings=Settings.from_env()
         except ValueError:
             async def pending(request):
-                return secure_headers(HTMLResponse("<!doctype html><title>Triple7 Song Studio</title><h1>Triple7 Song Studio</h1><p>Private studio awaiting authenticated database configuration.</p>",status_code=503))
+                return secure_headers(HTMLResponse("<!doctype html><title>SongwriterEngine</title><h1>SongwriterEngine</h1><p>The workspace is temporarily unavailable. Please try again later.</p>",status_code=503))
             async def health(request):return JSONResponse({"status":"setup_required"})
             return Starlette(routes=[Route("/healthz",health),Route("/{path:path}",pending,methods=["GET","POST","DELETE","OPTIONS"])])
     s=settings;ws=workspace or Workspace(s.dsn,s.owner);v=verifier or OwnerVerifier(s)
@@ -218,7 +218,9 @@ def create_app(settings=None,workspace=None,verifier=None):
     @server.custom_route("/healthz",methods=["GET"])
     async def health(request):return JSONResponse({"status":"ok","auth_configured":True})
     @server.custom_route("/api/config",methods=["GET"])
-    async def config(request):return secure_headers(JSONResponse({"issuer":s.issuer,"resource":s.resource,"client_id":s.client_id,"scope":SCOPE}))
+    async def config(request):
+        from song_studio_customer_policy import PRICE_CENTS,CURRENCY,TRIAL_DAYS
+        return secure_headers(JSONResponse({"issuer":s.issuer,"resource":s.resource,"client_id":s.client_id,"scope":SCOPE,"membership":{"price_cents":PRICE_CENTS,"currency":CURRENCY,"interval":"month","trial_days":TRIAL_DAYS,"available":False}}))
     @server.custom_route("/",methods=["GET"])
     async def index(request):
         response=FileResponse(HERE/"song_studio_host.html",media_type="text/html")
@@ -234,6 +236,12 @@ def create_app(settings=None,workspace=None,verifier=None):
         header=request.headers.get("authorization","")
         if not header.startswith("Bearer "):raise PermissionError("OAuth required")
         return v.verify(header[7:])
+    @server.custom_route("/api/account",methods=["GET"])
+    async def account(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            return secure_headers(JSONResponse({"session":"authenticated","account_label":"Private creator workspace","membership_label":"Private preview","billing_enabled":False}))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
     @server.custom_route("/api/lyric-analysis",methods=["POST"])
     async def lyric_analysis(request):
         try:
@@ -263,7 +271,7 @@ def create_app(settings=None,workspace=None,verifier=None):
         try:
             await run_in_threadpool(verify_request,request)
             b=await run_in_threadpool(ws.export_bundle)
-            return secure_headers(JSONResponse(b,headers={"Content-Disposition":"attachment; filename=triple7-studio-export.json"}))
+            return secure_headers(JSONResponse(b,headers={"Content-Disposition":"attachment; filename=songwriterengine-backup.json"}))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except ValueError:return secure_headers(JSONResponse({"error":"workspace unavailable"},status_code=409))
     app=server.streamable_http_app()

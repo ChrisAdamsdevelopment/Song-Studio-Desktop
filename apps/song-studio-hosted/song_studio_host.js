@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 let config,token,seq=0,tools=[],project=null,run=null,dirty=false,viewEpoch=0,routeLock=false,loading=false,saving=false;
 let lastSongHash=sessionStorage.getItem("studio-last-song")||"",songQuery="",historyFilter="all";
-const pageNames={songs:"My songs",new:"New song",settings:"Settings",tests:"Test projects",overview:"Overview",lyrics:"Lyrics",style:"Style",references:"References",versions:"History"};
+const pageNames={songs:"My songs",new:"New song",settings:"Your account",tests:"Test projects",overview:"Overview",lyrics:"Lyrics",style:"Style",references:"References",versions:"History"};
 const el=(tag,text="",cls="")=>{const n=document.createElement(tag);if(text!=="")n.textContent=text;if(cls)n.className=cls;return n};
 const add=(parent,...nodes)=>{parent.append(...nodes);return parent};
 function notice(text="",error=false){$("notice").hidden=!text;$("notice").textContent=text;$("notice").className="notice"+(error?" error":"")}
@@ -38,11 +38,11 @@ async function request(path,opts={}){
  if(!token)throw Error("Sign in to open your songs.");
  const r=await fetch(path,{...opts,headers:{...opts.headers,Authorization:"Bearer "+token},cache:"no-store"});
  if(r.status===401||r.status===403){token=undefined;$("login").hidden=false;$("logout").hidden=true;$("connection").textContent="Signed out";throw Error("Your session ended. Sign in again.")}
- if(!r.ok)throw Error("Request failed ("+r.status+").");return r
+ if(!r.ok)throw Error("We could not complete that request. Please try again.");return r
 }
 async function rpc(method,params={}){
  const r=await request("/mcp",{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json, text/event-stream","MCP-Protocol-Version":"2025-11-25"},body:JSON.stringify({jsonrpc:"2.0",id:++seq,method,params})});
- const v=await r.json();if(v.error)throw Error(v.error.message||"Studio request failed");return v.result
+ const v=await r.json();if(v.error)throw Error("We could not complete that action. Please try again.");return v.result
 }
 async function call(name,args={}){const r=await rpc("tools/call",{name,arguments:args});if(r.isError){const t=r.content?.find(x=>x.type==="text")?.text||"";throw Error(/Song changed elsewhere/.test(t)?"Song changed elsewhere. Copy your edits before reloading.":"Studio could not complete that action. Check your input or try again.")}if(r.structuredContent!==undefined)return r.structuredContent.result??r.structuredContent;const t=r.content?.find(x=>x.type==="text")?.text;return t?JSON.parse(t):r}
 function go(hash){location.hash=hash}
@@ -53,10 +53,29 @@ function labelField(k){return {title:"Title",lyrics:"Lyrics",style:"Style",exclu
 function pageHero(title,desc,action,view){const h=heading(title,desc,action);h.classList.add("page-hero");h.dataset.art=view;return h}
 
 function signedOut(){
- const root=el("section","","welcome"),hero=el("div","","welcome-hero"),intro=el("div","","welcome-copy");
- add(intro,el("span","SONGWRITING / SOUND DESIGN / CREATIVE DIRECTION","kicker"),el("h1","Make the music you mean to make."),el("p","Develop original lyrics, define your sound, and keep every version of your song together."),btn("Sign in to your workspace",login,"primary"),el("p","Private workspace · Existing members","hint"));
- const visual=el("div","","welcome-visual");add(visual,el("span","YOUR CREATIVE PROCESS","kicker"),el("h2","From idea to song"),...["01 / Develop your idea","02 / Write and refine lyrics","03 / Build your sound","04 / Prepare your track"].map(t=>el("div",t,"welcome-step")));
- add(hero,intro,visual);root.append(hero);const grid=el("div","","feature-grid");for(const [n,d] of [["Lyrics","Write, revise and preserve your voice."],["Sound","Shape genre, rhythm, vocals and production."],["History","Compare versions without losing your work."]]){const card=el("article","","panel");add(card,el("h2",n),el("p",d));grid.append(card)}root.append(grid);$("page").append(root)
+ document.body.dataset.session="guest";
+ const root=el("section","","launch-welcome"),hero=el("div","","launch-hero"),intro=el("div","","launch-intro");
+ add(intro,el("span","YOUR SONG. YOUR SOUND.","kicker"),el("h1","Bring your next song to life."),el("p","A focused workspace for lyrics, musical direction and every idea worth keeping."),btn("Sign in",login,"primary launch-cta"),el("p","Private preview · Public registration is not open yet.","hint"));
+ const canvas=el("div","","launch-canvas"),head=el("div","","launch-canvas-head");
+ add(head,el("span","Song workspace","launch-canvas-title"),el("span","New draft","launch-muted"));
+ const tabs=el("div","","launch-canvas-tabs");
+ for(const t of ["Lyrics","Sound","References","History"])tabs.append(el("span",t));
+ const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Start with an idea."),el("p","Write your own words, or describe what you want to express."));
+ for(let i=0;i<3;i++)lyric.append(el("div","","launch-staff"));
+ const sound=el("div","","launch-canvas-sound");add(sound,el("span","MUSICAL DIRECTION","kicker"),el("p","Genre · Tempo · Vocals · Production"));
+ const wave=el("div","","launch-wave");for(const n of [10,18,28,16,38,24,46,20,32,14,36,24,12,28,18,42,25,13,22,10,28,15,8]){const bar=el("i");bar.dataset.level=String(n);wave.append(bar)}sound.append(wave);
+ add(canvas,head,tabs,lyric,sound);add(hero,intro,canvas);root.append(hero);
+ const band=el("div","","launch-benefits");
+ for(const [num,n,d] of [["01","Write with intention","Develop lyrics and refine selected passages without losing your voice."],["02","Shape your sound","Plan tempo, arrangement, instruments and vocal direction in one place."],["03","Keep every version","Compare drafts, revisit ideas and prepare your finished song."]]){
+  const c=el("article","","launch-benefit");add(c,el("span",num,"launch-number"),el("h2",n),el("p",d));band.append(c)
+ }root.append(band);
+ const offer=el("section","","launch-offer"),left=el("div"),right=el("div","","launch-price");
+ add(left,el("span","PLANNED MEMBERSHIP","kicker"),el("h2","One workspace. All your songs."),el("p","Public subscriptions will open after account and billing testing. No payment is taken in this preview."));
+ const terms=config?.membership;
+ if(terms&&terms.currency==="usd"&&Number.isSafeInteger(terms.price_cents)&&Number.isSafeInteger(terms.trial_days)&&terms.interval==="month"){
+  add(right,el("strong",new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(terms.price_cents/100)),el("span"," / month"),el("p",terms.trial_days+"-day free trial · Cancel online"));add(offer,left,right);root.append(offer)
+ }
+ $("page").append(root)
 }
 function dateLabel(s){if(!s)return"Not saved yet";const d=new Date(s);return Number.isFinite(+d)?d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):"Saved"}
 async function songs(epoch,testOnly=false){
@@ -228,8 +247,22 @@ function versions(){
  add(p,bar,btn("Refresh history",async()=>{if(dirty)throw Error("Save your edits before refreshing.");await route()},"quiet"),cleanup,content);$("page").append(p);draw();
 }
 async function openProject(id,tab,epoch,keep=false){if(!token)return signedOut();if(!validRun(id))throw Error("Song not found.");if(!keep||run?.run_id!==id||!project){const d=await call("resume_song",{run_id:id});if(epoch!==viewEpoch)return;run=d;project={...d.working_copy};dirty=false}if(epoch!==viewEpoch)return;lastSongHash="#song/"+id+(tab?"/"+tab:"");sessionStorage.setItem("studio-last-song",lastSongHash);const title=project.title||"Untitled song";setCrumbs([["My songs","#songs"],[title,tab?"#song/"+id:null],...(tab?[[pageNames[tab],null]]:[])]);projectTop(tab);({lyrics,style,references,versions}[tab]||overview)()}
-async function settings(){pageHero("Settings","Connections, backups and account settings.",returnLink(),"settings");if(!token)return signedOut();const p=panel("Connections","Check which reference services are ready.");try{const r=await call("reference_provider_status");add(p,el("p","LRCLIB: "+(r.lrclib.configured?"Ready":"Unavailable")),el("p","Genius: "+(r.genius.configured?"Configured":"Not connected")))}catch{p.append(el("p","Provider status unavailable."))}const backup=panel("Workspace backup","Download your private workspace or restore a compatible backup.");const file=el("input");file.type="file";file.accept=".json";add(backup,btn("Download backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="songwriterengine-backup.json";a.click();URL.revokeObjectURL(url)}),el("hr","","line"),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup? Existing different workspace data will be refused."))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
- $("page").append(p,el("div","","section-title"),backup)}
+async function settings(){
+ if(!token)return signedOut();
+ pageHero("Your account","Manage your workspace and account access.",returnLink(),"settings");
+ const profile=panel("Account","Your signed-in workspace.");
+ const plan=panel("Membership","Your current access and billing details.");
+ const backup=panel("Your work","Keep a personal copy of your workspace.");
+ const layout=el("div","","account-layout");add(layout,profile,plan);$("page").append(layout,backup);
+ try{
+  const r=await request("/api/account");const a=await r.json();
+  add(profile,el("div",a.session==="authenticated"?"Signed in":"Session unavailable","account-state"),el("p",a.account_label),btn("Sign out",()=>$("logout").click(),"secondary"));
+  add(plan,el("div",a.membership_label,"account-state"),el("p",a.billing_enabled?"Billing is available.":"This private preview does not have a paid subscription."),el("p","Public trials and subscription management are not yet available.","hint"));
+ }catch{add(profile,el("p","Account details are unavailable. Please sign in again."));add(plan,el("p","Membership details are unavailable."))}
+ const file=el("input");file.type="file";file.accept=".json";file.setAttribute("aria-label","Choose a workspace backup");
+ const restore=el("details");add(restore,el("summary","Restore a workspace backup"),el("p","Restoring a different workspace will not overwrite your existing songs."),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup?"))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
+ add(backup,btn("Download workspace backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="songwriterengine-backup.json";a.click();URL.revokeObjectURL(url)}),restore)
+}
 let previousHash="#songs";
 async function route(){
  if(routeLock)return;
@@ -242,7 +275,7 @@ async function route(){
  const keep=sameSong&&dirty;
  const epoch=++viewEpoch;previousHash=hash;loading=true;notice();$("page").replaceChildren();
  const path=hash.slice(1).split("/"),view=target?target.tab||"overview":path[0];
- document.body.dataset.view=view;setCrumbs([[pageNames[view]||"My songs",null]]);
+ document.body.dataset.session=token?"member":"guest";document.body.dataset.view=view;$("login").hidden=!(!token);$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";setCrumbs([[pageNames[view]||"My songs",null]]);
  for(const a of document.querySelectorAll("[data-nav]")){const active=a.dataset.nav===(target?"songs":view==="tests"?"settings":view);a.classList.toggle("active",active);if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")}
  try{if(target)await openProject(target.id,target.tab,epoch,keep);else switch(view){case"songs":await songs(epoch);break;case"tests":await songs(epoch,true);break;case"new":newSong();break;case"settings":await settings();break;default:go("#songs")}
  if(epoch===viewEpoch){document.title=(token?(pageNames[view]||"Workspace")+" | ":"")+"SongwriterEngine";window.scrollTo(0,0)}
@@ -252,5 +285,5 @@ window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.return
 window.addEventListener("hashchange",()=>safe(route)());
 window.addEventListener("focus",()=>{if(token&&!dirty&&!loading&&!saving&&!$("modal").open&&location.hash===previousHash&&songPath(location.hash)?.tab==="versions")safe(route)()});
 $("login").addEventListener("click",safe(login));$("logout").addEventListener("click",()=>{if(dirty&&!confirm("Sign out without saving?"))return;dirty=false;token=undefined;location.replace("/")});
-async function start(){const r=await fetch("/api/config",{cache:"no-store"});if(!r.ok)throw Error("Studio setup is unavailable.");config=await r.json();await callback();$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";if(token){await rpc("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"triple7-browser",version:"2"}});tools=(await rpc("tools/list")).tools}await route()}
+async function start(){const r=await fetch("/api/config",{cache:"no-store"});if(!r.ok)throw Error("Studio setup is unavailable.");config=await r.json();await callback();$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";if(token){await rpc("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"songwriterengine-browser",version:"2"}});tools=(await rpc("tools/list")).tools}await route()}
 safe(start)();
