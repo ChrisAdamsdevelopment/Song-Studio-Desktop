@@ -32,7 +32,7 @@ class AccountHTTP(unittest.TestCase):
             r=c.get("/api/account",headers={"Authorization":"Bearer "+owner})
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.headers["Cache-Control"],"no-store")
-            self.assertEqual(r.json()["membership_label"],"Private preview")
+            self.assertEqual(r.json()["membership_label"],"Complimentary access")
             self.assertFalse(r.json()["billing_enabled"])
             self.assertNotIn(s.owner,r.text)
             self.assertNotIn(owner,r.text)

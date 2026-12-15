@@ -240,7 +240,7 @@ def create_app(settings=None,workspace=None,verifier=None):
     async def account(request):
         try:
             await run_in_threadpool(verify_request,request)
-            return secure_headers(JSONResponse({"session":"authenticated","account_label":"Private creator workspace","membership_label":"Private preview","billing_enabled":False}))
+            return secure_headers(JSONResponse({"session":"authenticated","account_label":"Creator account","membership_label":"Complimentary access","billing_enabled":False}))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
     @server.custom_route("/api/lyric-analysis",methods=["POST"])
     async def lyric_analysis(request):

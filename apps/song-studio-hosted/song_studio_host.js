@@ -19,7 +19,7 @@ function validRun(x){return /^[a-f0-9]{32}$/.test(x||"")}
 const b64url=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const random=()=>b64url(crypto.getRandomValues(new Uint8Array(32)));
 async function login(){
- if(!config?.client_id)throw Error("Browser sign-in is not configured.");
+ if(!config?.client_id)throw Error("Sign-in is temporarily unavailable. Please try again later.");
  const state=random(),verifier=random(),challenge=b64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier)));
  sessionStorage.setItem("studio-pkce",JSON.stringify({state,verifier,returnTo:location.hash}));
  const q=new URLSearchParams({client_id:config.client_id,response_type:"code",redirect_uri:location.origin+"/",scope:config.scope,audience:config.resource,resource:config.resource,state,code_challenge:challenge,code_challenge_method:"S256"});
@@ -55,24 +55,24 @@ function pageHero(title,desc,action,view){const h=heading(title,desc,action);h.c
 function signedOut(){
  document.body.dataset.session="guest";
  const root=el("section","","launch-welcome"),hero=el("div","","launch-hero"),intro=el("div","","launch-intro");
- add(intro,el("span","YOUR SONG. YOUR SOUND.","kicker"),el("h1","Bring your next song to life."),el("p","A focused workspace for lyrics, musical direction and every idea worth keeping."),btn("Sign in",login,"primary launch-cta"),el("p","Private preview · Public registration is not open yet.","hint"));
+ add(intro,el("span","SONGWRITING FOR SUNO & UDIO","kicker"),el("h1","Build your song before you hit Generate."),el("p","Write and revise lyrics, check how the words fit, and build a detailed music prompt you can take to Suno or Udio."),btn("Sign in",login,"primary launch-cta"));
  const canvas=el("div","","launch-canvas"),head=el("div","","launch-canvas-head");
  add(head,el("span","Song workspace","launch-canvas-title"),el("span","New draft","launch-muted"));
  const tabs=el("div","","launch-canvas-tabs");
  for(const t of ["Lyrics","Sound","References","History"])tabs.append(el("span",t));
- const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Start with an idea."),el("p","Write your own words, or describe what you want to express."));
+ const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Start with an idea."),el("p","Start with your own lyrics, or describe what you want the song to be about."));
  for(let i=0;i<3;i++)lyric.append(el("div","","launch-staff"));
- const sound=el("div","","launch-canvas-sound");add(sound,el("span","MUSICAL DIRECTION","kicker"),el("p","Genre · Tempo · Vocals · Production"));
+ const sound=el("div","","launch-canvas-sound");add(sound,el("span","MUSICAL DIRECTION","kicker"),el("p","Choose the genre, tempo, instruments and type of vocals you want."));
  const wave=el("div","","launch-wave");for(const n of [10,18,28,16,38,24,46,20,32,14,36,24,12,28,18,42,25,13,22,10,28,15,8]){const bar=el("i");bar.dataset.level=String(n);wave.append(bar)}sound.append(wave);
  add(canvas,head,tabs,lyric,sound);add(hero,intro,canvas);root.append(hero);
  const band=el("div","","launch-benefits");
- for(const [num,n,d] of [["01","Write with intention","Develop lyrics and refine selected passages without losing your voice."],["02","Shape your sound","Plan tempo, arrangement, instruments and vocal direction in one place."],["03","Keep every version","Compare drafts, revisit ideas and prepare your finished song."]]){
+ for(const [num,n,d] of [["01","Fix the line, not the whole song","Select a lyric and ask for another version. Check rhymes and syllables when the words are not fitting the music."],["02","Build a prompt for the sound you want","Choose the tempo, instruments and vocals. Plan your song length, then copy your style prompt into your music generator."],["03","Pick up where you left off","Save your lyrics and music prompts together. Compare earlier versions, bring back a line you liked and keep working without starting over."]]){
   const c=el("article","","launch-benefit");add(c,el("span",num,"launch-number"),el("h2",n),el("p",d));band.append(c)
  }root.append(band);
  const offer=el("section","","launch-offer"),left=el("div"),right=el("div","","launch-price");
- add(left,el("span","PLANNED MEMBERSHIP","kicker"),el("h2","One workspace. All your songs."),el("p","Public subscriptions will open after account and billing testing. No payment is taken in this preview."));
+ add(left,el("span","MEMBERSHIP","kicker"),el("h2","One workspace for your songs."));
  const terms=config?.membership;
- if(terms&&terms.currency==="usd"&&Number.isSafeInteger(terms.price_cents)&&Number.isSafeInteger(terms.trial_days)&&terms.interval==="month"){
+ if(terms?.available===true&&terms.currency==="usd"&&Number.isSafeInteger(terms.price_cents)&&Number.isSafeInteger(terms.trial_days)&&terms.interval==="month"){
   add(right,el("strong",new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(terms.price_cents/100)),el("span"," / month"),el("p",terms.trial_days+"-day free trial · Cancel online"));add(offer,left,right);root.append(offer)
  }
  $("page").append(root)
@@ -257,7 +257,7 @@ async function settings(){
  try{
   const r=await request("/api/account");const a=await r.json();
   add(profile,el("div",a.session==="authenticated"?"Signed in":"Session unavailable","account-state"),el("p",a.account_label),btn("Sign out",()=>$("logout").click(),"secondary"));
-  add(plan,el("div",a.membership_label,"account-state"),el("p",a.billing_enabled?"Billing is available.":"This private preview does not have a paid subscription."),el("p","Public trials and subscription management are not yet available.","hint"));
+  add(plan,el("div",a.membership_label,"account-state"),el("p",a.billing_enabled?"Manage your membership.":"You do not have a paid subscription."));
  }catch{add(profile,el("p","Account details are unavailable. Please sign in again."));add(plan,el("p","Membership details are unavailable."))}
  const file=el("input");file.type="file";file.accept=".json";file.setAttribute("aria-label","Choose a workspace backup");
  const restore=el("details");add(restore,el("summary","Restore a workspace backup"),el("p","Restoring a different workspace will not overwrite your existing songs."),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup?"))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
@@ -275,7 +275,7 @@ async function route(){
  const keep=sameSong&&dirty;
  const epoch=++viewEpoch;previousHash=hash;loading=true;notice();$("page").replaceChildren();
  const path=hash.slice(1).split("/"),view=target?target.tab||"overview":path[0];
- document.body.dataset.session=token?"member":"guest";document.body.dataset.view=view;$("login").hidden=!(!token);$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";setCrumbs([[pageNames[view]||"My songs",null]]);
+ document.body.dataset.session=token?"member":"guest";document.body.dataset.view=view;$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";setCrumbs([[pageNames[view]||"My songs",null]]);
  for(const a of document.querySelectorAll("[data-nav]")){const active=a.dataset.nav===(target?"songs":view==="tests"?"settings":view);a.classList.toggle("active",active);if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")}
  try{if(target)await openProject(target.id,target.tab,epoch,keep);else switch(view){case"songs":await songs(epoch);break;case"tests":await songs(epoch,true);break;case"new":newSong();break;case"settings":await settings();break;default:go("#songs")}
  if(epoch===viewEpoch){document.title=(token?(pageNames[view]||"Workspace")+" | ":"")+"SongwriterEngine";window.scrollTo(0,0)}

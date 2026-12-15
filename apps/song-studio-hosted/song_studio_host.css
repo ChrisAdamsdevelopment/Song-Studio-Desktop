@@ -47,7 +47,7 @@ body[data-session="guest"] footer{max-width:1240px;margin:auto}
 .launch-intro>p{font-size:18px;line-height:1.6;max-width:430px;margin:0 0 24px}
 .launch-intro>.hint{font-size:12px;margin:16px 0 0;color:var(--muted)}
 .launch-cta{min-height:48px;padding:12px 30px;font-size:15px}
-.launch-canvas{border:1px solid #3a4746;background:#151b1d;border-radius:14px;overflow:hidden;box-shadow:0 24px 55px #0004;transform:rotate(-1deg)}
+.launch-canvas{border:1px solid #3a4746;background:#151b1d;border-radius:14px;overflow:hidden;box-shadow:0 24px 55px #0004;transform:none}
 .launch-canvas-head{display:flex;justify-content:space-between;align-items:center;padding:17px 20px;border-bottom:1px solid var(--line)}
 .launch-canvas-title{font-size:15px;font-weight:650}.launch-muted{font-size:11px;color:var(--muted)}
 .launch-canvas-tabs{display:flex;gap:22px;padding:12px 20px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
