@@ -217,6 +217,21 @@ def create_app(settings=None,workspace=None,verifier=None):
         header=request.headers.get("authorization","")
         if not header.startswith("Bearer "):raise PermissionError("OAuth required")
         return v.verify(header[7:])
+    @server.custom_route("/api/lyric-analysis",methods=["POST"])
+    async def lyric_analysis(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            data=bytearray()
+            async for chunk in request.stream():
+                data.extend(chunk)
+                if len(data)>8192:raise ValueError("Line too long")
+            b=json.loads(data)
+            if not isinstance(b,dict) or set(b)!={"line"}:raise ValueError("One line required")
+            from song_studio_lyric_tools import analyze_line
+            result=await run_in_threadpool(analyze_line,b["line"])
+            return secure_headers(JSONResponse(result))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except (ValueError,TypeError):return secure_headers(JSONResponse({"error":"Select one lyric line."},status_code=400))
     @server.custom_route("/api/import",methods=["POST"])
     async def upload(request):
         try:

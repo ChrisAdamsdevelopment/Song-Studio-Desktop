@@ -1,0 +1,4 @@
+CMU Pronouncing Dictionary: https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict
+See cmudict.LICENSE.txt.
+Word frequency ranking: david47k/top-english-wordlists, https://raw.githubusercontent.com/david47k/top-english-wordlists/b7585f32cee8e140001054ad5b0bbf373245c360/top_english_words_lower_50000.txt
+Google Books ngrams 20120701, years 1950-2012; compilation CC BY 3.0 https://creativecommons.org/licenses/by/3.0/ . Ranking used unchanged.
