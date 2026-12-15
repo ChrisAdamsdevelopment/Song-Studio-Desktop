@@ -33,3 +33,5 @@ body{background:var(--bg)}.shell{grid-template-columns:252px minmax(0,1fr)}.side
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 
 .sound-builder{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}.sound-builder .field{margin:8px 0}.sound-builder+button{margin-top:12px}.section-outline{margin:8px 0}.editor-stats{margin:10px 0;border-top:0;padding:0}@media(max-width:720px){.sound-builder{grid-template-columns:1fr}.tabs{scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}}
+
+.arrangement-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,86px) auto;gap:6px;align-items:end}.arrangement-row .field{min-width:0;margin:0}.arrangement-row input{min-width:0;width:100%}

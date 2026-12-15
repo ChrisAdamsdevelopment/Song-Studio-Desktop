@@ -211,6 +211,8 @@ def create_app(settings=None,workspace=None,verifier=None):
         return secure_headers(response)
     @server.custom_route("/studio.js",methods=["GET"])
     async def js(request):return secure_headers(FileResponse(HERE/"song_studio_host.js",media_type="application/javascript"))
+    @server.custom_route("/studio-arrangement.js",methods=["GET"])
+    async def arrangement_js(request):return secure_headers(FileResponse(HERE/"song_studio_arrangement.js",media_type="application/javascript"))
     @server.custom_route("/studio.css",methods=["GET"])
     async def css(request):return secure_headers(FileResponse(HERE/"song_studio_host.css",media_type="text/css"))
     def verify_request(request):
