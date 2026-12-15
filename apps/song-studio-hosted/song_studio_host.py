@@ -143,6 +143,21 @@ def create_app(settings=None,workspace=None,verifier=None):
         server.tool(annotations=ToolAnnotations(readOnlyHint=not write,destructiveHint=False,openWorldHint=open_world),meta={"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]})(guarded)
         return guarded
     @extra
+    def creative_assistant_status()->dict:
+        """Check whether owner-only creative suggestions are enabled."""
+        from song_studio_assistant import status
+        return status()
+    def suggest_song_edit(run_id:str,expected_revision:int,field:str,start:int,end:int,selected:str,goal:str,confirmation:str)->dict:
+        """Request one NVIDIA working-copy suggestion using saved context and current methods. Explicit owner consent required; no draft mutation, generation or package approval."""
+        from song_studio_assistant import suggest
+        return suggest(ws,run_id,expected_revision,field,start,end,selected,goal,confirmation)
+    extra(suggest_song_edit,open_world=True)
+    @extra
+    def check_song_edit_context(run_id:str,expected_revision:int,field:str,start:int,end:int,selected:str,draft_sha256:str,methods_sha256:str)->dict:
+        """Verify saved revision, exact selection and music method receipt before applying an assistant suggestion."""
+        from song_studio_assistant import check_context
+        return check_context(ws,run_id,expected_revision,field,start,end,selected,draft_sha256,methods_sha256)
+    @extra
     def reference_provider_status()->dict:
         """Report lyric reference provider configuration, never credential values."""
         return lyric_reference.status()

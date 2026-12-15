@@ -79,7 +79,44 @@ function previewCard(title,key,desc){const p=panel(title,desc);const text=projec
 function overview(){const [b,i]=field("Project title",project.title,{max:200});i.addEventListener("input",()=>setField("title",i.value));$("page").append(b);const grid=el("div","","overview-grid");add(grid,previewCard("Lyrics","lyrics","Words, structure and performance cues."),previewCard("Style","style","Sound, instruments, vocals and production."));$("page").append(grid);const p=panel("Make your track","Copy your lyrics and sound, or keep writing.");const bar=el("div","","actions");add(bar,btn("Copy song fields",()=>copy("Lyrics\n"+project.lyrics+"\n\nStyle\n"+project.style+"\n\nExclude\n"+project.exclude,"Song fields copied"),"primary"),btn("Continue with ChatGPT",()=>handoff("Review the song as a whole and suggest targeted improvements.")),link("Song history","#song/"+run.run_id+"/versions","quiet"));p.append(bar);const exports=el("div","","export-grid");for(const [key,label] of [["lyrics","Lyrics"],["style","Style"],["exclude","Exclude styles"]]){const item=el("div","","export-item");const value=project[key]||"";add(item,el("span",label,"kicker"),el("p",value?Array.from(value).length+" characters":"Not added yet"),btn("Copy "+label.toLowerCase(),()=>copy(value,label+" copied"),"small"));exports.append(item)}p.append(exports);const suno=link("Open Suno","https://suno.com/create","secondary");suno.target="_blank";suno.rel="noopener noreferrer";p.append(suno);$("page").append(el("div","","section-title"),p);if(run.manifest.brief){const details=el("details","","song-notes");add(details,el("summary","Song notes"),el("div",run.manifest.brief,"result-text"));$("page").append(details)}}
 async function handoff(goal,selection=""){if(dirty)await save();const text="Open Triple7 Song Studio and use resume_song for this project: "+run.run_id+". Read the saved working_copy (revision "+project.revision+"), its reference_notes, and existing candidates. "+goal+(selection?"\nSelected text: "+selection:"")+"\nUse returned background_methods internally. Record the applicable stages, refresh the plan to retrieve current methods, then submit and review the song. In the cross-field review, anchor an actual lyric or Style quote with Knowledge <retrieved ID>: rationale, or Knowledge override: reason. Never show me research choices. Preserve my intent and propose a distinct revision. Keep the existing working copy unless I explicitly ask to apply a change. If a new save tool is available, use expected_revision and preserve untouched fields. Do not start an unrelated song.";await copy(text,"ChatGPT instructions copied. Paste them into your Song Studio conversation.");const body=$("modal-body");body.replaceChildren(el("h2","Continue in ChatGPT"),el("p","Your project has been saved. Paste the copied instruction into a conversation with the Song Studio plugin. Find saved edits in History."),link("Open ChatGPT","https://chatgpt.com/","primary"));body.lastChild.target="_blank";body.lastChild.rel="noopener noreferrer";$("modal").showModal()}
 function insertAt(input,s){const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(s,a,b,"end");input.dispatchEvent(new Event("input"));input.focus()}
-function collaboration(type,input){const p=panel("Creative assistant","Select text to refine it, or develop a new direction in ChatGPT.");const actions=type==="lyrics"?[["Write a first draft","Develop original lyrics from the project's idea and reference notes."],["Refine selected lines","Refine the selected lyric passage while preserving surrounding text."],["Improve flow & rhyme","Review cadence, stresses, rhyme and breath; suggest specific improvements."],["Add vocal direction","Add useful local performance cues that serve the lyrics."]]:[["Build a style prompt","Build an original, self-contained style prompt using relevant music knowledge."],["Refine the sound","Improve the existing sound description and instrumental relationships."],["Try a different direction","Propose a distinct alternate sonic direction without replacing the current style."]];const list=el("div","","stack");for(const [label,goal] of actions)list.append(btn(label,()=>handoff(goal,input.value.substring(input.selectionStart,input.selectionEnd))));add(p,list,el("hr","","line"),link("Explore song references","#song/"+run.run_id+"/references","secondary"));if(project.reference_notes)add(p,el("h3","Reference notes"),el("div",project.reference_notes,"result-text"));return p}
+function collaboration(type,input){
+ const p=panel("Creative assistant","Work on a saved passage using your song's context and musical references.");
+ const [gb,goal]=field("What would you like to change?","",{rows:3,max:1000,placeholder:type==="lyrics"?"Keep the cadence; make this more direct.":"Tighten the rhythm and instrument relationships."});
+ const result=el("div","","stack");let epoch=0;
+ const action=btn("Request AI suggestion",async()=>{
+  const id=run.run_id,field=type,initial=input.value;
+  const a=field==="style"?0:input.selectionStart,b=field==="style"?initial.length:input.selectionEnd;
+  const selected=initial.slice(a,b);
+  if(field==="lyrics"&&!selected.trim())throw Error("Select the lyric passage you want to revise.");
+  if(!goal.value.trim())throw Error("Describe your intended change.");
+  if(!confirm("Send this selected song context and relevant musical methods to NVIDIA for one AI suggestion?"))return;
+  if(saving)throw Error("A save is already running. Try again after it finishes.");
+  if(dirty)await save();
+  if(!input.isConnected||run?.run_id!==id||input.value!==initial||dirty||project[field]!==initial)throw Error("Song changed. Select the passage again.");
+  const revision=project.revision,n=++epoch;
+  const start=Array.from(initial.slice(0,a)).length,end=Array.from(initial.slice(0,b)).length;
+  result.replaceChildren(el("p","Developing a suggestion…"));action.disabled=true;
+  try{
+   const data=await call("suggest_song_edit",{run_id:id,expected_revision:revision,field,start,end,selected,goal:goal.value.trim(),confirmation:"Request one NVIDIA suggestion"});
+   if(n!==epoch||!input.isConnected||run?.run_id!==id||project.revision!==revision||input.value!==initial)return;
+   result.replaceChildren();
+   if(data.status!=="suggested"){result.append(el("p",data.message||"No suggestion returned."));return}
+   if(data.run_id!==id||data.expected_revision!==revision||data.field!==field||data.start!==start||data.end!==end||data.selected!==selected||typeof data.replacement!=="string")throw Error("Suggestion no longer matches this passage.");
+   const replacement=data.replacement;
+   add(result,el("h3","Suggested edit"),el("div",replacement,"result-text"),el("p",data.rationale,"hint"),el("p","Review this draft before saving. It is not an approved song package.","hint"),btn("Apply suggestion",async()=>{
+    const valid=()=>n===epoch&&input.isConnected&&run?.run_id===id&&project.revision===revision&&input.value===initial&&!dirty&&!saving&&(field==="style"||(input.selectionStart===a&&input.selectionEnd===b));
+    if(!valid())throw Error("Your draft or selection changed. Request a fresh suggestion.");
+    const checked=await call("check_song_edit_context",{run_id:id,expected_revision:revision,field,start,end,selected,draft_sha256:data.draft_sha256,methods_sha256:data.methods_sha256});
+    if(checked.status!=="current"||!valid())throw Error("Your draft or research changed. Request a fresh suggestion.");
+    input.setRangeText(replacement,a,b,"end");input.dispatchEvent(new Event("input"));input.focus();notice("Suggestion applied. Save to keep it.");
+   },"primary"))
+  }catch(e){if(n===epoch)result.replaceChildren(el("p","Suggestion unavailable. Your draft is unchanged."));throw e}finally{action.disabled=false}
+ },"primary");
+ input.addEventListener("input",()=>{epoch++;result.replaceChildren()});
+ add(p,gb,action,result,el("hr","","line"),btn("Continue in ChatGPT",()=>handoff(goal.value.trim()||"Help me refine my song.",input.value.substring(input.selectionStart,input.selectionEnd)),"secondary"),link("Explore song references","#song/"+run.run_id+"/references","secondary"));
+ if(project.reference_notes)add(p,el("h3","Reference notes"),el("div",project.reference_notes,"result-text"));
+ return p
+}
 function lyricWorkbench(input){
  const p=panel("Line craft","Check the line at your cursor for pronunciation and rhyme options.");
  const result=el("div","","stack");let epoch=0;
