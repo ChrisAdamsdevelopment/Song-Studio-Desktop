@@ -257,6 +257,24 @@ def create_app(settings=None,workspace=None,verifier=None):
             return secure_headers(JSONResponse(result))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"invalid or conflicting song creation request"},status_code=400))
+    @server.custom_route("/api/songs/save",methods=["POST"])
+    async def save_song(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>500000:raise ValueError("save request too large")
+            b=json.loads(raw)
+            if not isinstance(b,dict) or set(b)!={"run_id","request_id","expected_revision","title","lyrics","style","exclude","reference_notes","source_candidate_id"}:
+                raise ValueError("invalid save request")
+            if not isinstance(b["request_id"],str) or not isinstance(b["run_id"],str):raise ValueError("invalid save request")
+            result=await run_in_threadpool(ws.call,"save_working_copy",b.pop("run_id"),**b)
+            return secure_headers(JSONResponse(result))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except (ValueError,TypeError,KeyError) as exc:
+            conflict=str(exc).startswith("Song changed elsewhere") or str(exc)=="save request conflict"
+            return secure_headers(JSONResponse({"error":"save conflict" if conflict else "invalid save request"},status_code=409 if conflict else 400))
     @server.custom_route("/api/lyric-analysis",methods=["POST"])
     async def lyric_analysis(request):
         try:

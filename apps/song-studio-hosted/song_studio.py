@@ -314,16 +314,29 @@ class Studio:
         row=c.execute("SELECT id,package FROM candidates WHERE run_id=? ORDER BY created DESC,id DESC LIMIT 1",(rid,)).fetchone()
         draft=json.loads(row["package"]) if row else {}
         return {"revision":0,"title":draft.get("title","Untitled song"),"lyrics":draft.get("lyrics",manifest.get("source","")),"style":draft.get("style",""),"exclude":draft.get("exclude",""),"reference_notes":"","updated_at":None,"source_candidate_id":row["id"] if row else None}
-    def save_working_copy(self,rid,expected_revision,title,lyrics,style,exclude="",reference_notes="",source_candidate_id=None):
+    def save_working_copy(self,rid,expected_revision,title,lyrics,style,exclude="",reference_notes="",source_candidate_id=None,request_id=None):
         bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(style,1000,"style",False);bounded(exclude,2000,"exclude",False);bounded(reference_notes,16000,"reference notes",False)
         if type(expected_revision) is not int or expected_revision<0:raise ValueError("invalid working-copy revision")
+        if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id)):
+            raise ValueError("invalid save request")
+        fingerprint=sha({"revision":expected_revision,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"source_candidate_id":source_candidate_id}) if request_id is not None else None
         with transaction(self.db) as c:
             m,_,_=self._load(c,rid,False)
             previous=self._working_copy(c,rid,m)
+            if request_id is not None:
+                receipts=[e["data"] for e in self._events(c,rid,"working_copy_save_receipt") if e["data"].get("request_id")==request_id]
+                if receipts:
+                    if receipts!=[{"request_id":request_id,"request_sha256":fingerprint,"revision":expected_revision+1}]:
+                        raise ValueError("save request conflict")
+                    if previous["revision"]!=expected_revision+1:
+                        raise ValueError("Song changed elsewhere. Reload before saving.")
+                    return previous
             if previous["revision"]!=expected_revision:raise ValueError("Song changed elsewhere. Reload before saving.")
             if source_candidate_id is not None:self._raw_candidate(c,rid,source_candidate_id)
             data={"revision":expected_revision+1,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"updated_at":now(),"source_candidate_id":source_candidate_id if source_candidate_id is not None else previous.get("source_candidate_id")}
             self.event(c,rid,"working_copy_saved",data)
+            if request_id is not None:
+                self.event(c,rid,"working_copy_save_receipt",{"request_id":request_id,"request_sha256":fingerprint,"revision":data["revision"]})
         return data
     def set_history_archived(self,rid,entry_ids,archived):
         if type(archived) is not bool or not isinstance(entry_ids,list) or not 1<=len(entry_ids)<=200 or any(not isinstance(x,str) for x in entry_ids) or len(set(entry_ids))!=len(entry_ids):

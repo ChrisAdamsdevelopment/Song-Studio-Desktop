@@ -67,3 +67,11 @@ body[data-session="guest"] footer{max-width:1240px;margin:auto}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @media(max-width:800px){.launch-hero{grid-template-columns:1fr;gap:32px;padding:40px 0}.launch-canvas{transform:none;max-width:560px}.launch-benefits{gap:18px}.launch-offer{padding:24px}}
 @media(max-width:520px){body[data-session="guest"] .sidebar{padding:20px}.launch-hero{padding:28px 0;gap:26px}body[data-session="guest"] .page{padding:0 20px 32px}.launch-intro h1{font-size:44px}.launch-intro>p{font-size:16px}.launch-benefits,.account-layout{grid-template-columns:1fr;gap:20px}.launch-benefit p{max-width:none}.launch-offer{display:block;padding:22px}.launch-price{margin-top:20px;text-align:left}.launch-canvas-tabs{gap:14px}.launch-canvas-body{margin:14px;padding:17px}.launch-cta{width:100%}}
+
+/* SWE-111: readable, labelled section navigation; decorative art can be added later. */
+.tabs{flex-wrap:wrap;gap:4px;overflow:visible;align-items:stretch}
+.tabs a{display:inline-flex;align-items:center;gap:7px;min-height:44px;white-space:nowrap}
+.tabs a svg{flex:0 0 18px}
+.tabs a.active{color:var(--room,var(--accent));border-color:var(--room,var(--accent));background:rgba(var(--room-rgb,142,226,191),.08)}
+.page-hero[data-art="lyrics"],.page-hero[data-art="style"],.page-hero[data-art="references"],.page-hero[data-art="versions"],.page-hero[data-art="overview"],.page-hero[data-art="new"],.page-hero[data-art="songs"]{border-left:3px solid var(--room,var(--accent))}
+@media(max-width:720px){.tabs{gap:3px}.tabs a{font-size:13px;padding:8px 10px}.tabs a svg{width:16px;height:16px;flex-basis:16px}}
