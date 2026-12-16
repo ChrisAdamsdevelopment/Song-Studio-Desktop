@@ -84,3 +84,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .check-row input[type="checkbox"]{width:18px;height:18px;min-height:18px;margin:2px 0 0;padding:0;flex:0 0 18px;accent-color:var(--accent)}
 .breakdown-field{margin:8px 0}
 .breakdown-field textarea{font-size:13px;line-height:1.5}
+
+/* SWE-132: native SVG symbols, current theme colors and readable control labels. */
+.studio-icon{display:inline-block;flex:0 0 18px;width:18px;height:18px;vertical-align:middle;pointer-events:none;color:inherit}
+.with-icon{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.nav .nav-icon{display:inline-block;flex:0 0 20px;width:20px;height:20px}
+.art-slot .studio-icon{width:32px;height:32px;flex:0 0 32px}
+.art-empty .studio-icon{width:40px;height:40px;flex-basis:40px}
+@media(max-width:720px){.nav .nav-icon{width:16px;height:16px;flex-basis:16px}.with-icon{gap:5px}.with-icon .studio-icon{width:16px;height:16px;flex-basis:16px}}

@@ -238,12 +238,17 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
     @server.custom_route("/",methods=["GET"])
     async def index(request):
         response=FileResponse(HERE/"song_studio_host.html",media_type="text/html")
-        response.headers["Content-Security-Policy"]="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' "+s.issuer.rstrip("/")+"; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        response.headers["Content-Security-Policy"]="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' "+s.issuer.rstrip("/")+"; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         return secure_headers(response)
     @server.custom_route("/studio.js",methods=["GET"])
     async def js(request):return secure_headers(FileResponse(HERE/"song_studio_host.js",media_type="application/javascript"))
     @server.custom_route("/studio-arrangement.js",methods=["GET"])
     async def arrangement_js(request):return secure_headers(FileResponse(HERE/"song_studio_arrangement.js",media_type="application/javascript"))
+    @server.custom_route("/studio-icons.svg",methods=["GET"])
+    async def studio_icons(request):
+        response=FileResponse(HERE/"song_studio_icons.svg",media_type="image/svg+xml")
+        response.headers["Content-Security-Policy"]="default-src 'none'; style-src 'none'; script-src 'none'; frame-ancestors 'none'"
+        return secure_headers(response)
     @server.custom_route("/studio.css",methods=["GET"])
     async def css(request):return secure_headers(FileResponse(HERE/"song_studio_host.css",media_type="text/css"))
     def verify_request(request):
