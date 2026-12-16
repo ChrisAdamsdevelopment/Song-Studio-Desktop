@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/bundle.schema.json",
+  "title": "Contract bundle",
+  "description": "Closed-world set of records. Root dispatcher on record_type so the root never accepts an arbitrary object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bundle_version",
+    "records"
+  ],
+  "properties": {
+    "bundle_version": {
+      "const": "1.0"
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    }
+  },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "required": [
+        "record_type",
+        "id"
+      ],
+      "properties": {
+        "record_type": {
+          "enum": [
+            "task_contract",
+            "context_packet",
+            "agent_handoff",
+            "skill_definition",
+            "skill_execution",
+            "approval_record",
+            "evidence_record",
+            "capability_state",
+            "completion_claim",
+            "provider_call_receipt",
+            "workflow_run",
+            "artifact"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "task_contract"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "task_contract.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "context_packet"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "context_packet.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "agent_handoff"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "agent_handoff.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "skill_definition"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "skill_definition.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "skill_execution"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "skill_execution.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "approval_record"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "approval_record.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "evidence_record"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "evidence_record.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "capability_state"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "capability_state.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "completion_claim"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "completion_claim.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "provider_call_receipt"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "provider_call_receipt.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "workflow_run"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "workflow_run.schema.json"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "artifact"
+              }
+            },
+            "required": [
+              "record_type"
+            ]
+          },
+          "then": {
+            "$ref": "artifact.schema.json"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/evidence_record.schema.json",
+  "title": "Evidence record",
+  "description": "Independently produced observation: producer identity, method, observed measurement, hashed raw-output artifacts, environment fingerprint.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "kind",
+    "subject_id",
+    "produced_by",
+    "produced_at",
+    "method",
+    "observation",
+    "artifact_ids",
+    "environment",
+    "result"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "evidence_record"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "doc_inspection",
+        "code_inspection",
+        "integration_probe",
+        "test_run",
+        "e2e_run",
+        "user_acceptance",
+        "deployment_probe",
+        "production_probe",
+        "measurement",
+        "review",
+        "validation"
+      ]
+    },
+    "subject_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "produced_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "produced_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "method": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "procedure"
+      ],
+      "properties": {
+        "procedure": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "tool": {
+          "$ref": "common.schema.json#/$defs/label"
+        },
+        "tool_version": {
+          "$ref": "common.schema.json#/$defs/label"
+        }
+      }
+    },
+    "observation": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "metric": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "value": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ]
+        },
+        "unit": {
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    },
+    "artifact_ids": {
+      "$ref": "common.schema.json#/$defs/id_list"
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fingerprint",
+        "kind"
+      ],
+      "properties": {
+        "fingerprint": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "kind": {
+          "enum": [
+            "local",
+            "ci",
+            "staging",
+            "production",
+            "synthetic"
+          ]
+        },
+        "os": {
+          "$ref": "common.schema.json#/$defs/label"
+        },
+        "runtime": {
+          "$ref": "common.schema.json#/$defs/label"
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/label"
+        }
+      }
+    },
+    "result": {
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive"
+      ]
+    }
+  }
+}

@@ -1,3 +1,15 @@
+# START HERE - Songwriter Engine hosted product authority
+
+## Active owner-approved direction (2026-12-15)
+
+Songwriter Engine replaces Triple7 Song Studio as one self-contained online songwriting and music pre-production product. Use the existing `hosted-song-studio` checkout and `apps/song-studio-hosted/`. The desktop/video product documents below are historical evidence; they do not direct new hosted work.
+
+Required outcome: original songwriting informed by retrieved music methods, semantic concept and musical identity, arrangement, measurable scoped revision, independent critique, exact protected text, coordinated standalone Lyrics/Style/Exclude, explicit creator selection, Suno handoff, version history and feedback. Research is backstage, never a customer-facing knowledge catalog. Use the same project/run/version across website and native ChatGPT integration. Google self-service accounts must be isolated from owner data; Stripe $9.99/month, one-day free trial. Track artwork in existing creator-experience journal.
+
+Active story scope: SWE-101 lyric intelligence; SWE-102 managed creative assistant; SWE-103 musical direction/arrangement; SWE-104 Suno and cross-surface workflow; SWE-105 customer auth, isolated storage and billing; SWE-106 comparative quality testing; SWE-107 enforceable acceptance; SWE-109 reference integration. These are not all completed. Current receipts are in the project sprint journal; old desktop status is not current hosted status. Use existing working agreement for story hierarchy, control causality, Alpha/Beta/Gamma evidence, and owner acceptance. No tests, review or deploy alone imply owner acceptance. For every increment name creator-facing consumer, actual checks, untested/undeployed work and next gate. Project-owned assurance lives under `docs/ai-scrum/songwriterengine/`; offline fixtures do not authorize launch.
+
+## Historical desktop authority (preserved; superseded for hosted work)
+
 # START HERE — Song Studio AI Scrum Source of Truth
 
 ## Mandatory authority order

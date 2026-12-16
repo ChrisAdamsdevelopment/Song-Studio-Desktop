@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/approval_record.schema.json",
+  "title": "Approval record",
+  "description": "A decision by a principal about an action on a subject; authority is checked against a trusted policy table, not this record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "action",
+    "subject_id",
+    "subject_sha256",
+    "requested_by",
+    "approved_by",
+    "decision",
+    "decided_at",
+    "expires_at",
+    "rationale"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "approval_record"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "action": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "subject_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "subject_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256_or_null"
+    },
+    "requested_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "approved_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "decision": {
+      "enum": [
+        "approved",
+        "rejected"
+      ]
+    },
+    "decided_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "expires_at": {
+      "$ref": "common.schema.json#/$defs/timestamp_or_null"
+    },
+    "rationale": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

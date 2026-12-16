@@ -1,0 +1,400 @@
+{
+  "bundle_version": "1.0",
+  "description": "Full lifecycle: task, context manifest, handoff chain, skill, receipt, validated stages, independent evidence, bound acceptance, complete claim.",
+  "records": [
+    {
+      "record_type": "task_contract",
+      "id": "task:T1",
+      "revision": 1,
+      "parent_revision_id": null,
+      "kind": "generation",
+      "intent": {
+        "objective": "Produce a short document that satisfies every listed requirement.",
+        "requirements": [
+          {
+            "req_id": "req:T1-R1",
+            "statement": "Output contains every required section",
+            "verifies_metric": false
+          },
+          {
+            "req_id": "req:T1-R2",
+            "statement": "Output passes the automated format check",
+            "verifies_metric": false
+          }
+        ],
+        "constraints": [
+          "Do not include private data"
+        ],
+        "non_goals": [
+          "No external publication"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "detail_level",
+          "value": 3,
+          "min": 0,
+          "max": 5
+        }
+      ],
+      "metric": null,
+      "budget": {
+        "unit": "usd",
+        "limit": 25.0,
+        "spent": 3.2
+      },
+      "data_handling": {
+        "classification": "internal",
+        "processing_location": "remote"
+      },
+      "requested_by": "human:owner",
+      "created_at": "2026-11-30T09:00:00-07:00",
+      "requires_user_acceptance": true
+    },
+    {
+      "record_type": "artifact",
+      "id": "artifact:ctx_spec",
+      "path": "artifacts/context_spec.md",
+      "sha256": "199a82e58ff73b0bef065a9005985007079428c59893f55ac61d39b73c1e8413",
+      "bytes": 81,
+      "media_type": "text/markdown",
+      "produced_by": "agent:planner"
+    },
+    {
+      "record_type": "context_packet",
+      "id": "ctx:P1",
+      "task_id": "task:T1",
+      "assembled_by": "agent:planner",
+      "assembled_at": "2026-11-30T10:00:00-07:00",
+      "source_revision": "rev-0007",
+      "manifest": [
+        {
+          "item_id": "item:spec",
+          "locator": "artifacts/context_spec.md",
+          "sha256": "199a82e58ff73b0bef065a9005985007079428c59893f55ac61d39b73c1e8413",
+          "bytes": 81,
+          "source_revision": "rev-0007",
+          "retrieved_at": "2026-11-30T09:55:00-07:00",
+          "max_age_seconds": 3600,
+          "artifact_id": "artifact:ctx_spec"
+        }
+      ],
+      "total_bytes": 81,
+      "budget_bytes": 65536
+    },
+    {
+      "record_type": "agent_handoff",
+      "id": "handoff:H1",
+      "task_id": "task:T1",
+      "from_agent": "agent:planner",
+      "to_agent": "agent:builder",
+      "context_packet_id": "ctx:P1",
+      "parent_handoff_id": null,
+      "created_at": "2026-11-30T10:01:00-07:00",
+      "summary": "Plan ready; draft the document.",
+      "open_items": [
+        "draft",
+        "finalize"
+      ]
+    },
+    {
+      "record_type": "agent_handoff",
+      "id": "handoff:H2",
+      "task_id": "task:T1",
+      "from_agent": "agent:builder",
+      "to_agent": "agent:verifier",
+      "context_packet_id": "ctx:P1",
+      "parent_handoff_id": "handoff:H1",
+      "created_at": "2026-11-30T10:15:00-07:00",
+      "summary": "Draft and final produced; verify sections.",
+      "open_items": [
+        "independent review"
+      ]
+    },
+    {
+      "record_type": "skill_definition",
+      "id": "skill:S1",
+      "name": "draft_document",
+      "version": "1.2.0",
+      "required_inputs": [
+        "outline",
+        "audience"
+      ],
+      "output_kinds": [
+        "document"
+      ],
+      "validators": [
+        {
+          "validator_id": "format_check",
+          "kind": "test",
+          "independent": true
+        }
+      ],
+      "side_effects": "none",
+      "required_approval_action": null
+    },
+    {
+      "record_type": "skill_execution",
+      "id": "skillexec:X1",
+      "skill_id": "skill:S1",
+      "skill_version": "1.2.0",
+      "task_id": "task:T1",
+      "executor": "agent:builder",
+      "status": "succeeded",
+      "inputs": {
+        "outline": "Intro; Body; Conclusion",
+        "audience": "internal team"
+      },
+      "started_at": "2026-11-30T10:05:00-07:00",
+      "ended_at": "2026-11-30T10:07:00-07:00",
+      "output_artifact_ids": [
+        "artifact:draft"
+      ],
+      "evidence_ids": [
+        "ev:format_check"
+      ],
+      "approval_id": null
+    },
+    {
+      "record_type": "provider_call_receipt",
+      "id": "rcpt:R1",
+      "task_id": "task:T1",
+      "provider": "provider_a",
+      "model": "model_x",
+      "request_sha256": "afdc197d49da10a3eb92a5f522f0bca1743bf91b7cade63120f1a9d8cfcc9081",
+      "http_status": 200,
+      "outcome": "ok",
+      "finish_reason": "stop",
+      "content_sha256": "53c89a0de3d804aeacd4bff81e67662e3f8ae95c31eccae2e838b9d7239431e6",
+      "content_bytes": 35,
+      "latency_ms": 840,
+      "tokens_in": 1200,
+      "tokens_out": 650,
+      "started_at": "2026-11-30T10:05:30-07:00",
+      "data_classification": "internal",
+      "processing_location": "remote",
+      "consent_approval_id": null,
+      "content_artifact_id": "artifact:draft"
+    },
+    {
+      "record_type": "artifact",
+      "id": "artifact:draft",
+      "path": "artifacts/draft_v1.txt",
+      "sha256": "53c89a0de3d804aeacd4bff81e67662e3f8ae95c31eccae2e838b9d7239431e6",
+      "bytes": 35,
+      "media_type": "text/plain",
+      "produced_by": "agent:builder"
+    },
+    {
+      "record_type": "artifact",
+      "id": "artifact:final",
+      "path": "artifacts/final_output.txt",
+      "sha256": "9df89666990ef91b24755ad6b02c1318a4f887fbe7ad314b79c5979a3e174c3d",
+      "bytes": 48,
+      "media_type": "text/plain",
+      "produced_by": "agent:builder"
+    },
+    {
+      "record_type": "artifact",
+      "id": "artifact:format_log",
+      "path": "artifacts/format_check_log.txt",
+      "sha256": "c5e9f52ed8b4a4be5950cf1d5cd7704e9d107d4fe78e5181215aeb10b5feaded",
+      "bytes": 51,
+      "media_type": "text/plain",
+      "produced_by": "service:ci"
+    },
+    {
+      "record_type": "artifact",
+      "id": "artifact:review_notes",
+      "path": "artifacts/review_notes.txt",
+      "sha256": "9d8f1db35d721c7a8fddd460a1d724cd92c25e8cfe24a941dd24ce1b599e051a",
+      "bytes": 54,
+      "media_type": "text/plain",
+      "produced_by": "agent:verifier"
+    },
+    {
+      "record_type": "evidence_record",
+      "id": "ev:format_check",
+      "kind": "test_run",
+      "subject_id": "artifact:draft",
+      "produced_by": "service:ci",
+      "produced_at": "2026-11-30T10:18:00-07:00",
+      "method": {
+        "procedure": "test_run on artifact:draft",
+        "tool": "synthetic-tool",
+        "tool_version": "1.0"
+      },
+      "observation": {
+        "metric": "format_errors",
+        "value": 0,
+        "unit": "count"
+      },
+      "artifact_ids": [
+        "artifact:format_log"
+      ],
+      "environment": {
+        "fingerprint": "a10c7d8f03dc6de6fb2b88439bd2d57bd2ac8600f3dcf2c99cbf57a2c58aa234",
+        "kind": "ci",
+        "os": "synthetic-os",
+        "runtime": "python3.12",
+        "revision": "rev-0007"
+      },
+      "result": "pass"
+    },
+    {
+      "record_type": "evidence_record",
+      "id": "ev:section_review",
+      "kind": "review",
+      "subject_id": "artifact:final",
+      "produced_by": "agent:verifier",
+      "produced_at": "2026-11-30T10:18:00-07:00",
+      "method": {
+        "procedure": "review on artifact:final",
+        "tool": "synthetic-tool",
+        "tool_version": "1.0"
+      },
+      "observation": {
+        "metric": "required_sections_present",
+        "value": 4,
+        "unit": "count"
+      },
+      "artifact_ids": [
+        "artifact:review_notes"
+      ],
+      "environment": {
+        "fingerprint": "6e949864f87d4ca3170c4eaa73dba7941c47abd318211900d1321796b4f88dd1",
+        "kind": "synthetic",
+        "os": "synthetic-os",
+        "runtime": "python3.12",
+        "revision": "rev-0007"
+      },
+      "result": "pass"
+    },
+    {
+      "record_type": "workflow_run",
+      "id": "run:W1",
+      "task_id": "task:T1",
+      "status": "complete",
+      "started_at": "2026-11-30T10:04:00-07:00",
+      "stages": [
+        {
+          "stage_id": "stage:draft",
+          "name": "draft",
+          "executor": "agent:builder",
+          "status": "validated",
+          "attempts": [
+            {
+              "attempt_no": 1,
+              "started_at": "2026-11-30T10:05:00-07:00",
+              "ended_at": "2026-11-30T10:07:00-07:00",
+              "outcome": "ok",
+              "receipt_id": "rcpt:R1",
+              "output_artifact_ids": [
+                "artifact:draft"
+              ]
+            }
+          ],
+          "output_artifact_ids": [
+            "artifact:draft"
+          ],
+          "evidence_ids": [
+            "ev:format_check"
+          ],
+          "waiver_approval_id": null
+        },
+        {
+          "stage_id": "stage:finalize",
+          "name": "finalize",
+          "executor": "agent:builder",
+          "status": "validated",
+          "attempts": [
+            {
+              "attempt_no": 1,
+              "started_at": "2026-11-30T10:10:00-07:00",
+              "ended_at": "2026-11-30T10:12:00-07:00",
+              "outcome": "ok",
+              "receipt_id": null,
+              "output_artifact_ids": [
+                "artifact:final"
+              ]
+            }
+          ],
+          "output_artifact_ids": [
+            "artifact:final"
+          ],
+          "evidence_ids": [
+            "ev:section_review"
+          ],
+          "waiver_approval_id": null
+        }
+      ],
+      "final_output_artifact_id": "artifact:final",
+      "status_history": [
+        {
+          "from_status": null,
+          "to_status": "pending",
+          "at": "2026-11-30T10:00:00-07:00"
+        },
+        {
+          "from_status": "pending",
+          "to_status": "running",
+          "at": "2026-11-30T10:04:00-07:00"
+        },
+        {
+          "from_status": "running",
+          "to_status": "complete",
+          "at": "2026-11-30T10:08:00-07:00"
+        }
+      ],
+      "budget_spent": 3.2
+    },
+    {
+      "record_type": "approval_record",
+      "id": "appr:accept",
+      "action": "accept_deliverable",
+      "subject_id": "artifact:final",
+      "subject_sha256": "9df89666990ef91b24755ad6b02c1318a4f887fbe7ad314b79c5979a3e174c3d",
+      "requested_by": "agent:builder",
+      "approved_by": "human:owner",
+      "decision": "approved",
+      "decided_at": "2026-11-30T10:30:00-07:00",
+      "expires_at": null,
+      "rationale": "Synthetic accept_deliverable decision"
+    },
+    {
+      "record_type": "completion_claim",
+      "id": "claim:C1",
+      "task_id": "task:T1",
+      "workflow_run_id": "run:W1",
+      "claimant": "agent:builder",
+      "claimed_at": "2026-11-30T10:25:00-07:00",
+      "status": "complete",
+      "deliverable_artifact_ids": [
+        "artifact:final"
+      ],
+      "requirement_results": [
+        {
+          "req_id": "req:T1-R1",
+          "status": "met",
+          "evidence_ids": [
+            "ev:section_review"
+          ],
+          "waiver_approval_id": null
+        },
+        {
+          "req_id": "req:T1-R2",
+          "status": "met",
+          "evidence_ids": [
+            "ev:format_check"
+          ],
+          "waiver_approval_id": null
+        }
+      ],
+      "acceptance_approval_id": "appr:accept",
+      "self_assessment": {
+        "validated": true,
+        "verified": true
+      }
+    }
+  ]
+}

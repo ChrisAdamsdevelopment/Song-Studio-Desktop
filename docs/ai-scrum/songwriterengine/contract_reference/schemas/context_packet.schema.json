@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/context_packet.schema.json",
+  "title": "Context packet",
+  "description": "Delivered-context manifest: exactly which items (id, sha256, bytes, source revision, freshness) an agent received.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "task_id",
+    "assembled_by",
+    "assembled_at",
+    "source_revision",
+    "manifest",
+    "total_bytes",
+    "budget_bytes"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "context_packet"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "assembled_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "assembled_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "source_revision": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "manifest": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "locator",
+          "sha256",
+          "bytes",
+          "source_revision",
+          "retrieved_at",
+          "max_age_seconds"
+        ],
+        "properties": {
+          "item_id": {
+            "$ref": "common.schema.json#/$defs/label"
+          },
+          "locator": {
+            "$ref": "common.schema.json#/$defs/label"
+          },
+          "sha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "source_revision": {
+            "$ref": "common.schema.json#/$defs/label"
+          },
+          "retrieved_at": {
+            "$ref": "common.schema.json#/$defs/timestamp"
+          },
+          "max_age_seconds": {
+            "type": "integer"
+          },
+          "artifact_id": {
+            "$ref": "common.schema.json#/$defs/id_or_null"
+          }
+        }
+      }
+    },
+    "total_bytes": {
+      "type": "integer"
+    },
+    "budget_bytes": {
+      "type": "integer"
+    }
+  }
+}

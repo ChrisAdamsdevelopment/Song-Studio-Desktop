@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/provider_call_receipt.schema.json",
+  "title": "Provider call receipt",
+  "description": "What a model/provider call actually returned, with data-handling and consent binding.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "task_id",
+    "provider",
+    "model",
+    "request_sha256",
+    "http_status",
+    "outcome",
+    "finish_reason",
+    "content_sha256",
+    "content_bytes",
+    "latency_ms",
+    "tokens_in",
+    "tokens_out",
+    "started_at",
+    "data_classification",
+    "processing_location",
+    "consent_approval_id"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "provider_call_receipt"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "provider": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "model": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "request_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "http_status": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599
+    },
+    "outcome": {
+      "enum": [
+        "ok",
+        "error",
+        "timeout",
+        "refused",
+        "truncated"
+      ]
+    },
+    "finish_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100
+    },
+    "content_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256_or_null"
+    },
+    "content_bytes": {
+      "type": "integer"
+    },
+    "content_artifact_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    },
+    "latency_ms": {
+      "$ref": "common.schema.json#/$defs/number"
+    },
+    "tokens_in": {
+      "type": "integer"
+    },
+    "tokens_out": {
+      "type": "integer"
+    },
+    "started_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "data_classification": {
+      "enum": [
+        "public",
+        "internal",
+        "personal",
+        "user_media"
+      ]
+    },
+    "processing_location": {
+      "enum": [
+        "local",
+        "remote"
+      ]
+    },
+    "consent_approval_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    }
+  }
+}

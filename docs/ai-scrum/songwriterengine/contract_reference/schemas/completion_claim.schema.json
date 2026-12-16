@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/completion_claim.schema.json",
+  "title": "Completion claim",
+  "description": "A claimant's statement of completion. self_assessment is accepted structurally and IGNORED as evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "task_id",
+    "workflow_run_id",
+    "claimant",
+    "claimed_at",
+    "status",
+    "deliverable_artifact_ids",
+    "requirement_results",
+    "acceptance_approval_id"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "completion_claim"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "workflow_run_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    },
+    "claimant": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "claimed_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "partial",
+        "blocked"
+      ]
+    },
+    "deliverable_artifact_ids": {
+      "$ref": "common.schema.json#/$defs/id_list"
+    },
+    "requirement_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "req_id",
+          "status",
+          "evidence_ids",
+          "waiver_approval_id"
+        ],
+        "properties": {
+          "req_id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "status": {
+            "enum": [
+              "met",
+              "unmet",
+              "waived",
+              "not_tested"
+            ]
+          },
+          "evidence_ids": {
+            "$ref": "common.schema.json#/$defs/id_list"
+          },
+          "waiver_approval_id": {
+            "$ref": "common.schema.json#/$defs/id_or_null"
+          }
+        }
+      }
+    },
+    "acceptance_approval_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    },
+    "self_assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "validated": {
+          "type": "boolean"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "tests_passed": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "$ref": "common.schema.json#/$defs/number"
+        }
+      }
+    },
+    "notes": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

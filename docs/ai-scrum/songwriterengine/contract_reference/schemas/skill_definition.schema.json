@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/skill_definition.schema.json",
+  "title": "Skill definition",
+  "description": "A reusable capability: inputs, outputs, validators, side effects and approval gate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "name",
+    "version",
+    "required_inputs",
+    "output_kinds",
+    "validators",
+    "side_effects",
+    "required_approval_action"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "skill_definition"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "name": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "maxLength": 40
+    },
+    "required_inputs": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/label"
+      }
+    },
+    "output_kinds": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/label"
+      }
+    },
+    "validators": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "validator_id",
+          "kind",
+          "independent"
+        ],
+        "properties": {
+          "validator_id": {
+            "$ref": "common.schema.json#/$defs/label"
+          },
+          "kind": {
+            "enum": [
+              "schema",
+              "test",
+              "metric",
+              "human_review",
+              "independent_agent"
+            ]
+          },
+          "independent": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "side_effects": {
+      "enum": [
+        "none",
+        "read_external",
+        "write_local",
+        "write_external",
+        "spend"
+      ]
+    },
+    "required_approval_action": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "origin": "MeasuredField reliability research H_EXECUTION_AND_RELIABILITY_CONTRACTS, owner-authorized transfer 2026-12-15",
+  "scope": "synthetic reference validators, schemas, dispatch ledger and one required fixture only",
+  "sha256": {
+    "validators.py": "8cb771ae96663adc468b8bc4953b20cbe3421d969948929682223bc8483128df",
+    "paos-contracts-v0.1.schema.json": "17152d03f250942db7baac4f55a8e340d6bdac596e761454ceb36879e7fd111b",
+    "fixtures/valid/valid_01_full_lifecycle.json": "8402a36a446e092329676ee2af4b5b839d17199a2dadb010717a8fe6c2524867",
+    "fixtures/artifacts/context_spec.md": "199a82e58ff73b0bef065a9005985007079428c59893f55ac61d39b73c1e8413",
+    "fixtures/artifacts/draft_v1.txt": "53c89a0de3d804aeacd4bff81e67662e3f8ae95c31eccae2e838b9d7239431e6",
+    "fixtures/artifacts/final_output.txt": "9df89666990ef91b24755ad6b02c1318a4f887fbe7ad314b79c5979a3e174c3d",
+    "fixtures/artifacts/format_check_log.txt": "c5e9f52ed8b4a4be5950cf1d5cd7704e9d107d4fe78e5181215aeb10b5feaded",
+    "fixtures/artifacts/review_notes.txt": "9d8f1db35d721c7a8fddd460a1d724cd92c25e8cfe24a941dd24ce1b599e051a",
+    "dispatch_ledger.py": "89ad2c945913f7ff46279c34856316ef157ac4945b773acabed2f29036eff844",
+    "durable_workflow.py": "d1c7366fdb755c73c00f8fae1f15a8322f4d12d1512803104301e4975b2aaee3",
+    "schemas/agent_handoff.schema.json": "63e8d68057c716b8396faef213a356cdbe00503872ef0c4c4afd611832add57c",
+    "schemas/approval_record.schema.json": "9024c9da4f6f08b90ef7c481206d8c6704c05dd7299f0288f2eb4fab12632414",
+    "schemas/artifact.schema.json": "cf645ff337ba4b7f5c5baf84eb14659cff73076807c3e3b4b08fef6fa6daea07",
+    "schemas/bundle.schema.json": "c12c25e75b0446200edfd680eeb7aaeff9eae283cb58440bd221e05bac027953",
+    "schemas/capability_state.schema.json": "c74df75bbec53a70121e95bd7714efaba6d21fd34cd23394256a4811b55134f0",
+    "schemas/common.schema.json": "fbb21b453609497bae7f13a5ec893a9495dafcf949fe93e3d1ffed1f04fe9274",
+    "schemas/completion_claim.schema.json": "f085c553469dc7e2d4cdaaf9bd46885f99321fb09c11ff850e5c0d4612250e52",
+    "schemas/context_packet.schema.json": "79aeaa204ae56eb9dd206a01853de188030ab4e531cc3502dd51c0d312b4abf3",
+    "schemas/evidence_record.schema.json": "ae91df6ba8e13aa1502c21b6c76740b063c5f2b3d5e33fd599b774a87a2cb055",
+    "schemas/provider_call_receipt.schema.json": "0bdfcfd2cb0bf1bf5f5b7fa9a2b77460b2c7e8260f8b57b8f0eea2ac08602341",
+    "schemas/skill_definition.schema.json": "09f75d8c8e4d34ebc02d6eaa5f57a4c749d991b3a86c976bf0b17d25b771ae5b",
+    "schemas/skill_execution.schema.json": "cf4077ea9b4e5d8119989caa35207012948ce070156357bc160c1f5fb3d021bb",
+    "schemas/task_contract.schema.json": "cf9a469580f33331e5c947f6dddaca6c7a5d350b104f6bb322587f9cd3df424d",
+    "schemas/workflow_run.schema.json": "51f7c277350bbb7ce5762f8e5a933075f1f019f534465abd03c06d005f0a816d"
+  }
+}

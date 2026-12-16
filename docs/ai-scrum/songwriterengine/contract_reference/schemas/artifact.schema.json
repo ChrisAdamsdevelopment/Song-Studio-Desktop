@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/artifact.schema.json",
+  "title": "Artifact",
+  "description": "A file identified by relative path, sha256 and byte count; the verifier recomputes both from bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "path",
+    "sha256",
+    "bytes",
+    "media_type",
+    "produced_by"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "artifact"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "path": {
+      "$ref": "common.schema.json#/$defs/rel_path"
+    },
+    "sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "bytes": {
+      "type": "integer"
+    },
+    "media_type": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "produced_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    }
+  }
+}

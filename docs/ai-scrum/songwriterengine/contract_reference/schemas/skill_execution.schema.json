@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/skill_execution.schema.json",
+  "title": "Skill execution",
+  "description": "One invocation of a skill definition by an executor.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "skill_id",
+    "skill_version",
+    "task_id",
+    "executor",
+    "status",
+    "inputs",
+    "started_at",
+    "ended_at",
+    "output_artifact_ids",
+    "evidence_ids",
+    "approval_id"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "skill_execution"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "skill_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "skill_version": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "executor": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "started_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "ended_at": {
+      "$ref": "common.schema.json#/$defs/timestamp_or_null"
+    },
+    "output_artifact_ids": {
+      "$ref": "common.schema.json#/$defs/id_list"
+    },
+    "evidence_ids": {
+      "$ref": "common.schema.json#/$defs/id_list"
+    },
+    "approval_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    }
+  }
+}

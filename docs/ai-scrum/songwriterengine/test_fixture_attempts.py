@@ -8,6 +8,11 @@ class Attempts(Signed):
     def setUp(self):
         super().setUp()
         import dispatch_ledger
+        from pathlib import Path
+        import durable_workflow
+        expected=Path(__file__).resolve().parent/'contract_reference'
+        self.assertEqual(Path(dispatch_ledger.__file__).resolve().parent,expected)
+        self.assertEqual(Path(durable_workflow.__file__).resolve().parent,expected)
         self.l=dispatch_ledger
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -1,15 +1,21 @@
-import os, sys, json, unittest
+import sys, json, unittest
 from pathlib import Path
 from assurance import assess, digest
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        source = os.getenv('ASSURANCE_CONTRACTS')
-        if not source:
-            self.skipTest('set ASSURANCE_CONTRACTS to audited validator directory')
-        sys.path.append(source)
-        import validators
-        self.assertEqual(Path(validators.__file__).parent, Path(source))
+        source = Path(__file__).resolve().parent / 'contract_reference'
+        import hashlib
+        manifest = json.loads((source/'PROVENANCE.json').read_text(encoding='utf-8'))
+        for rel, expected in manifest['sha256'].items():
+            self.assertEqual(hashlib.sha256((source/rel).read_bytes()).hexdigest(), expected, rel)
+        if str(source) not in sys.path:sys.path.insert(0,str(source))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('swe_contract_validators', source/'validators.py')
+        validators = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = validators
+        spec.loader.exec_module(validators)
+        self.assertEqual(Path(validators.__file__).parent, source)
         self.base = validators
         self.root = Path(source)/'fixtures'
         self.bundle = json.loads((self.root/'valid/valid_01_full_lifecycle.json').read_text())

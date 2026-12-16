@@ -2,7 +2,7 @@
 
 This local worksheet covers one correction in the style editor at source revision 581039a. The existing eight-stage workflow remains authoritative. Research depth is proportional to this one control. A landing page would need a new approved scope with its own audience, claims, comparisons, sections and semantic reviews.
 
-Run from docs/ai-scrum/songwriterengine with Python, cryptography, Node 22 and the existing ASSURANCE_CONTRACTS setting. The base workflow, application JS, probe and adapter are byte-sensitive. A changed checkout, including newline conversion, requires a new reviewed pin. Use an empty destination outside the app.
+Run from docs/ai-scrum/songwriterengine with Python, cryptography, Node 22 and the project-owned contract_reference fixture (no external validator environment variable). The base workflow, application JS, probe and adapter are byte-sensitive. A changed checkout, including newline conversion, requires a new reviewed pin. Use an empty destination outside the app.
 
 ~~~python
 from copy_execution import Path, generate, verify

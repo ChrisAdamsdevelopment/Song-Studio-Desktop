@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/workflow_run.schema.json",
+  "title": "Workflow run",
+  "description": "Stages, attempts, outputs and the final output of one run, with status history.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "task_id",
+    "status",
+    "started_at",
+    "stages",
+    "final_output_artifact_id",
+    "status_history"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "workflow_run"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "running",
+        "complete",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "started_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stage_id",
+          "name",
+          "executor",
+          "status",
+          "attempts",
+          "output_artifact_ids",
+          "evidence_ids",
+          "waiver_approval_id"
+        ],
+        "properties": {
+          "stage_id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "name": {
+            "$ref": "common.schema.json#/$defs/label"
+          },
+          "executor": {
+            "$ref": "common.schema.json#/$defs/principal_id"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "validated",
+              "failed",
+              "waived",
+              "skipped"
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "attempt_no",
+                "started_at",
+                "ended_at",
+                "outcome",
+                "receipt_id",
+                "output_artifact_ids"
+              ],
+              "properties": {
+                "attempt_no": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "started_at": {
+                  "$ref": "common.schema.json#/$defs/timestamp"
+                },
+                "ended_at": {
+                  "$ref": "common.schema.json#/$defs/timestamp_or_null"
+                },
+                "outcome": {
+                  "enum": [
+                    "ok",
+                    "error",
+                    "timeout",
+                    "cancelled"
+                  ]
+                },
+                "receipt_id": {
+                  "$ref": "common.schema.json#/$defs/id_or_null"
+                },
+                "output_artifact_ids": {
+                  "$ref": "common.schema.json#/$defs/id_list"
+                }
+              }
+            }
+          },
+          "output_artifact_ids": {
+            "$ref": "common.schema.json#/$defs/id_list"
+          },
+          "evidence_ids": {
+            "$ref": "common.schema.json#/$defs/id_list"
+          },
+          "waiver_approval_id": {
+            "$ref": "common.schema.json#/$defs/id_or_null"
+          }
+        }
+      }
+    },
+    "final_output_artifact_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    },
+    "status_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from_status",
+          "to_status",
+          "at"
+        ],
+        "properties": {
+          "from_status": {
+            "enum": [
+              "pending",
+              "running",
+              "complete",
+              "failed",
+              "cancelled",
+              null
+            ]
+          },
+          "to_status": {
+            "enum": [
+              "pending",
+              "running",
+              "complete",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "at": {
+            "$ref": "common.schema.json#/$defs/timestamp"
+          }
+        }
+      }
+    },
+    "budget_spent": {
+      "$ref": "common.schema.json#/$defs/number"
+    }
+  }
+}

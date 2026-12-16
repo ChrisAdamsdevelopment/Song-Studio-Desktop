@@ -1,0 +1,2 @@
+# Preserve byte-exact audited synthetic reference files across checkouts.
+* -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

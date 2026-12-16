@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/agent_handoff.schema.json",
+  "title": "Agent handoff",
+  "description": "Transfer of work between agents, chained by parent_handoff_id (must be acyclic).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "task_id",
+    "from_agent",
+    "to_agent",
+    "context_packet_id",
+    "parent_handoff_id",
+    "created_at",
+    "summary",
+    "open_items"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "agent_handoff"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "from_agent": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "to_agent": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "context_packet_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "parent_handoff_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "summary": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "open_items": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    }
+  }
+}

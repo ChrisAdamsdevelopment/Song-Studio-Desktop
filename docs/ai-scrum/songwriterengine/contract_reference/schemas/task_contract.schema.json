@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/task_contract.schema.json",
+  "title": "Task contract",
+  "description": "What is asked, under which limits, with which acceptance terms. Revision lineage via parent_revision_id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "revision",
+    "parent_revision_id",
+    "kind",
+    "intent",
+    "parameters",
+    "metric",
+    "budget",
+    "data_handling",
+    "requested_by",
+    "created_at",
+    "requires_user_acceptance"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "task_contract"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "parent_revision_id": {
+      "$ref": "common.schema.json#/$defs/id_or_null"
+    },
+    "kind": {
+      "enum": [
+        "generation",
+        "transformation",
+        "compression",
+        "analysis",
+        "integration"
+      ]
+    },
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "objective",
+        "requirements",
+        "constraints",
+        "non_goals"
+      ],
+      "properties": {
+        "objective": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "req_id",
+              "statement"
+            ],
+            "properties": {
+              "req_id": {
+                "$ref": "common.schema.json#/$defs/id"
+              },
+              "statement": {
+                "$ref": "common.schema.json#/$defs/text"
+              },
+              "verifies_metric": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/text"
+          }
+        },
+        "non_goals": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/text"
+          }
+        }
+      }
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value",
+          "min",
+          "max"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/label"
+          },
+          "value": {
+            "$ref": "common.schema.json#/$defs/number"
+          },
+          "min": {
+            "$ref": "common.schema.json#/$defs/number"
+          },
+          "max": {
+            "$ref": "common.schema.json#/$defs/number"
+          }
+        }
+      }
+    },
+    "metric": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/number"
+        },
+        "tolerance": {
+          "$ref": "common.schema.json#/$defs/number"
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "limit"
+      ],
+      "properties": {
+        "unit": {
+          "enum": [
+            "usd",
+            "tokens",
+            "seconds",
+            "calls"
+          ]
+        },
+        "limit": {
+          "$ref": "common.schema.json#/$defs/number"
+        },
+        "spent": {
+          "$ref": "common.schema.json#/$defs/number"
+        }
+      }
+    },
+    "data_handling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "classification",
+        "processing_location"
+      ],
+      "properties": {
+        "classification": {
+          "enum": [
+            "public",
+            "internal",
+            "personal",
+            "user_media"
+          ]
+        },
+        "processing_location": {
+          "enum": [
+            "local",
+            "remote"
+          ]
+        }
+      }
+    },
+    "requested_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "requires_user_acceptance": {
+      "type": "boolean"
+    }
+  }
+}

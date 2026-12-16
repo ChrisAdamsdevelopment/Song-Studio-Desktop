@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.invalid/aic/v1/capability_state.schema.json",
+  "title": "Capability state",
+  "description": "Position on the capability ladder with evidence per rung: Proposed < Documented < Implemented < Connected < Tested < Exercised_E2E < User_accepted < Deployed < Production_verified.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_type",
+    "id",
+    "capability",
+    "description",
+    "current_rung",
+    "rung_evidence",
+    "claimed_by",
+    "updated_at",
+    "history"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "capability_state"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "capability": {
+      "$ref": "common.schema.json#/$defs/label"
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "current_rung": {
+      "enum": [
+        "Proposed",
+        "Documented",
+        "Implemented",
+        "Connected",
+        "Tested",
+        "Exercised_E2E",
+        "User_accepted",
+        "Deployed",
+        "Production_verified"
+      ]
+    },
+    "rung_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "Proposed": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Documented": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Implemented": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Connected": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Tested": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Exercised_E2E": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "User_accepted": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Deployed": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        },
+        "Production_verified": {
+          "$ref": "common.schema.json#/$defs/id_list"
+        }
+      }
+    },
+    "claimed_by": {
+      "$ref": "common.schema.json#/$defs/principal_id"
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from_rung",
+          "to_rung",
+          "at",
+          "by"
+        ],
+        "properties": {
+          "from_rung": {
+            "enum": [
+              "Proposed",
+              "Documented",
+              "Implemented",
+              "Connected",
+              "Tested",
+              "Exercised_E2E",
+              "User_accepted",
+              "Deployed",
+              "Production_verified"
+            ]
+          },
+          "to_rung": {
+            "enum": [
+              "Proposed",
+              "Documented",
+              "Implemented",
+              "Connected",
+              "Tested",
+              "Exercised_E2E",
+              "User_accepted",
+              "Deployed",
+              "Production_verified"
+            ]
+          },
+          "at": {
+            "$ref": "common.schema.json#/$defs/timestamp"
+          },
+          "by": {
+            "$ref": "common.schema.json#/$defs/principal_id"
+          }
+        }
+      }
+    }
+  }
+}
