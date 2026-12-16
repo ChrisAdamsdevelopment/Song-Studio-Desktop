@@ -42,6 +42,6 @@ def merge_research(ws,batch):
             oldrevs={(r["id"],r["revision"]):r for r in before["records"]}
             newrevs={(r["id"],r["revision"]):r for r in after["records"]}
             if any(newrevs.get(k)!=v for k,v in oldrevs.items()):raise ValueError("Existing record changed")
-            if any(after["inbox"].get(k)!=v for k,v in before["inbox"].items()) or any(after["journal"].get(k)!=v for k,v in before.get("journal",{}).items()):raise ValueError("Existing history changed")
+            if any(after["inbox"].get(k)!=v for k,v in before["inbox"].items()) or any(after["journal"].get(k)!=v for k,v in before.get("journal",{}).items()) or after.get("journal_artifacts",{})!=before.get("journal_artifacts",{}):raise ValueError("Existing history changed")
             if sha(after)!=sha(before):ws._save(c,after)
             return {"added":len(added),"identical":len(skipped),"records":len(current),"ids":added+skipped,"archived_files":len(batch["journal"]),"songs_preserved":len(after["songs"]["runs"]),"sha256":sha(after)}
