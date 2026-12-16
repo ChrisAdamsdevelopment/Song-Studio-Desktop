@@ -62,3 +62,35 @@ if __name__=='__main__':
     import json
     print(json.dumps(dict(source=SOURCE,domain=DOMAIN,commercially_ready=False,
                           launch_authorized=False,inventory=inventory()),indent=2))
+
+
+def evaluate_method(task,record,pin,critique,critique_pin,now,*,original=None):
+    """Local evidence only. Supply independently retained pins, never payload assertions."""
+    import subprocess
+    from method_transfer import validate,check_critique,retained,LABEL,TASK
+    ids=[k for k in CHECKS['B.staging'].split() if k.startswith('copy.')]
+    result=dict(local={k:'UNVERIFIED' for k in ids},staging_verified=False,
+                production_verified=False,human_accepted=False,launch_authorized=False,
+                commercially_ready=False,authenticated_reviewer=False,improvement='UNMEASURED')
+    try:
+        if digest(record)!=pin or record['task']!=task or task not in (LABEL,TASK):
+            raise ValueError('wrong scope or record')
+        decision=check_critique(record,critique,critique_pin,now)
+        result.update(model_decision=decision,review_pin=critique_pin)
+        if task==LABEL:
+            review,prior=retained(original,record,now)
+            result.update(review=review,historical=prior)
+            if not prior['complete']:
+                result['error']='prior run expired or invalid, no renewed acceptance'
+                return result
+        else:
+            review=validate(task,record,pin,now)
+        result.update(review=review,scope='offline method only',receipt=pin)
+        for k in ids:
+            result['local'][k]='SATISFIED'
+        if decision!='ACCEPT':
+            result['local']['copy.application_verified']='UNVERIFIED'
+    except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError,StopIteration,
+            subprocess.SubprocessError) as exc:
+        result['error']=str(exc)
+    return result
