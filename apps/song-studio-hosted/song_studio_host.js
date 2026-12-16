@@ -71,24 +71,21 @@ function songPath(hash){const m=/^#song\/([a-f0-9]{32})(?:\/(lyrics|style|refere
 function returnLink(){if(lastSongHash&&songPath(lastSongHash))return link("← Back to song",lastSongHash,"quiet");return link("← My songs","#songs","quiet")}
 function setCrumbs(parts){const box=$("breadcrumbs");box.replaceChildren();for(const [i,part] of parts.entries()){if(i)box.append(el("span"," / ","crumb-sep"));box.append(part[1]?link(part[0],part[1]):el("span",part[0],"crumb-current"))}}
 function labelField(k){return {title:"Title",lyrics:"Lyrics",style:"Style",exclude:"Exclude",reference_notes:"References",arrangement_note:"Arrangement"}[k]||k}
+function artImage(name,cls,width,height,lazy=true){const img=el("img","",cls);img.src="/studio-art/"+name;img.alt="";img.width=width;img.height=height;img.decoding="async";if(lazy)img.loading="lazy";return img}
 function pageHero(title,desc,action,view){const h=heading(title,desc,action);h.classList.add("page-hero");h.dataset.art=view;return h}
 
 function signedOut(){
  document.body.dataset.session="guest";
  const root=el("section","","launch-welcome"),hero=el("div","","launch-hero"),intro=el("div","","launch-intro");
  add(intro,el("span","SONGWRITING FOR SUNO & UDIO","kicker"),el("h1","Build your song before you hit Generate."),el("p","Write and revise lyrics, check how the words fit, and build a detailed music prompt you can take to Suno or Udio."),btn("Sign in",login,"primary launch-cta"));
- const canvas=el("div","","launch-canvas"),head=el("div","","launch-canvas-head");
- add(head,el("span","Song workspace","launch-canvas-title"),el("span","New draft","launch-muted"));
- const tabs=el("div","","launch-canvas-tabs");
- for(const t of ["Lyrics","Sound","References","History"])tabs.append(el("span",t));
+ const canvas=el("div","","launch-canvas");
  const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Start with an idea."),el("p","Start with your own lyrics, or describe what you want the song to be about."));
- for(let i=0;i<3;i++)lyric.append(el("div","","launch-staff"));
+
  const sound=el("div","","launch-canvas-sound");add(sound,el("span","MUSICAL DIRECTION","kicker"),el("p","Choose the genre, tempo, instruments and type of vocals you want."));
- const wave=el("div","","launch-wave");for(const n of [10,18,28,16,38,24,46,20,32,14,36,24,12,28,18,42,25,13,22,10,28,15,8]){const bar=el("i");bar.dataset.level=String(n);wave.append(bar)}sound.append(wave);
- add(canvas,head,tabs,lyric,sound);add(hero,intro,canvas);root.append(hero);
+ add(canvas,artImage("hero.webp","launch-art",800,600,false),lyric,sound);add(hero,intro,canvas);root.append(hero);
  const band=el("div","","launch-benefits");
  for(const [num,n,d] of [["01","Fix the line, not the whole song","Select a lyric and ask for another version. Check rhymes and syllables when the words are not fitting the music."],["02","Build a prompt for the sound you want","Choose the tempo, instruments and vocals. Plan your song length, then copy your style prompt into your music generator."],["03","Pick up where you left off","Save your lyrics and music prompts together. Compare earlier versions, bring back a line you liked and keep working without starting over."]]){
-  const c=el("article","","launch-benefit");add(c,el("span",num,"launch-number"),el("h2",n),el("p",d));band.append(c)
+  const c=el("article","","launch-benefit");add(c,artImage(({"01":"lyrics-tool.webp","02":"sound-tool.webp","03":"history-tool.webp"})[num],"benefit-art",160,120),el("span",num,"launch-number"),el("h2",n),el("p",d));band.append(c)
  }root.append(band);
  const offer=el("section","","launch-offer"),left=el("div"),right=el("div","","launch-price");
  add(left,el("span","MEMBERSHIP","kicker"),el("h2","One workspace for your songs."));
@@ -107,7 +104,7 @@ async function songs(epoch,testOnly=false){
  const allRows=await call("list_song_runs",{limit:100});if(epoch!==viewEpoch)return;const rows=allRows.filter(r=>Boolean(r.test_project)===testOnly);
  function render(){grid.replaceChildren();grid.hidden=false;const q=input.value.toLowerCase().trim();if(!testOnly)songQuery=input.value;const matches=rows.filter(r=>String(r.title||"").toLowerCase().includes(q));
  if(!matches.length){if(!q&&!rows.length&&!testOnly)grid.append($("empty-template").content.cloneNode(true));else grid.append(el("p",testOnly?"No test projects.":"No songs match your search."));return}
- for(const r of matches){if(!validRun(r.run_id))continue;const isInst=r.mode==="instrumental";const c=link("","#song/"+r.run_id,"card song-card");add(c,add(el("span","","art-slot art-song"),studioIcon("note")),el("h2",r.title||"Untitled song"),el("p",isInst?(r.has_style?"Instrumental breakdown":"New breakdown"):r.has_lyrics&&r.has_style?"Lyrics & sound":r.has_lyrics?"Lyrics":r.has_style?"Sound":"New song","excerpt"));const chips=el("div","","chip-row");add(chips,chip(isInst?(r.has_lyrics?"Cues":"Add cues"):r.has_lyrics?"Lyrics":"Add lyrics",r.has_lyrics),chip(r.has_style?"Style":"Add style",r.has_style));add(c,chips,el("span",dateLabel(r.updated_at||r.created),"meta"));grid.append(c)}}
+ for(const r of matches){if(!validRun(r.run_id))continue;const isInst=r.mode==="instrumental";const c=link("","#song/"+r.run_id,"card song-card");add(c,artImage("song-cover.webp","song-cover-art",64,64),el("h2",r.title||"Untitled song"),el("p",isInst?(r.has_style?"Instrumental breakdown":"New breakdown"):r.has_lyrics&&r.has_style?"Lyrics & sound":r.has_lyrics?"Lyrics":r.has_style?"Sound":"New song","excerpt"));const chips=el("div","","chip-row");add(chips,chip(isInst?(r.has_lyrics?"Cues":"Add cues"):r.has_lyrics?"Lyrics":"Add lyrics",r.has_lyrics),chip(r.has_style?"Style":"Add style",r.has_style));add(c,chips,el("span",dateLabel(r.updated_at||r.created),"meta"));grid.append(c)}}
  input.addEventListener("input",render);render()
 }
 const CREATE_PENDING="studio-pending-create-v1";
@@ -291,6 +288,7 @@ function renderBreakdownFields(parent,fields){
 function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
  const isInstrumental=run?.manifest?.mode==="instrumental";
  const p=panel("Metal breakdown builder","Plan a 30- or 60-second heavy instrumental breakdown, check the bar plan, and get prompts ready to paste into Suno.");
+ p.classList.add("breakdown-tool");p.prepend(artImage("breakdown-tool.webp","breakdown-tool-art",132,99));
  const seed=breakdownInfo?.active_take||breakdownInfo?.saved_package;
  const [db,duration]=selectField("Clip length",[["30","30 seconds"],["60","60 seconds"]],String(seed?.duration||30));
  const [gb,profile]=selectField("Breakdown sound",[["deathcore","Deathcore"],["beatdown","Beatdown hardcore"],["djent","Djent"],["thrash","Thrash metal"]],seed?.profile||"deathcore");

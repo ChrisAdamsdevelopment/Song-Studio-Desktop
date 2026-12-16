@@ -249,6 +249,18 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
         response=FileResponse(HERE/"song_studio_icons.svg",media_type="image/svg+xml")
         response.headers["Content-Security-Policy"]="default-src 'none'; style-src 'none'; script-src 'none'; frame-ancestors 'none'"
         return secure_headers(response)
+    @server.custom_route("/studio-art/{name}",methods=["GET"])
+    async def studio_art(request):
+        name=request.path_params["name"]
+        allowed={'app-icon-180.png': 'image/png', 'app-icon-192.png': 'image/png', 'app-icon-512.png': 'image/png', 'banner-history.webp': 'image/webp', 'banner-lyrics.webp': 'image/webp', 'banner-new.webp': 'image/webp', 'banner-overview.webp': 'image/webp', 'banner-references.webp': 'image/webp', 'banner-songs.webp': 'image/webp', 'banner-style.webp': 'image/webp', 'breakdown-tool.webp': 'image/webp', 'empty-library.webp': 'image/webp', 'favicon-16.png': 'image/png', 'favicon-32.png': 'image/png', 'favicon-48.png': 'image/png', 'favicon.ico': 'image/x-icon', 'hero.webp': 'image/webp', 'history-tool.webp': 'image/webp', 'lyrics-tool.webp': 'image/webp', 'metallic-horizontal-logo.png': 'image/png', 'social-preview-1200x630.png': 'image/png', 'song-cover.webp': 'image/webp', 'songwriter-engine-horizontal.svg': 'image/svg+xml', 'songwriter-engine-mark.svg': 'image/svg+xml', 'sound-tool.webp': 'image/webp'}
+        if name not in allowed:
+            return secure_headers(PlainTextResponse("Not found",status_code=404))
+        response=FileResponse(HERE/"studio_art"/name,media_type=allowed[name])
+        response=secure_headers(response)
+        response.headers["Content-Security-Policy"]="default-src 'none'; script-src 'none'; frame-ancestors 'none'"
+        response.headers["Cache-Control"]="public, max-age=86400"
+        if "X-Robots-Tag" in response.headers:del response.headers["X-Robots-Tag"]
+        return response
     @server.custom_route("/studio.css",methods=["GET"])
     async def css(request):return secure_headers(FileResponse(HERE/"song_studio_host.css",media_type="text/css"))
     def verify_request(request):

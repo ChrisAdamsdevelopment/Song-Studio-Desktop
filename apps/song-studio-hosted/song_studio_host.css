@@ -92,3 +92,43 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .art-slot .studio-icon{width:32px;height:32px;flex:0 0 32px}
 .art-empty .studio-icon{width:40px;height:40px;flex-basis:40px}
 @media(max-width:720px){.nav .nav-icon{width:16px;height:16px;flex-basis:16px}.with-icon{gap:5px}.with-icon .studio-icon{width:16px;height:16px;flex-basis:16px}}
+
+/* SWE-133: curated decorative art, real controls remain native. */
+.brand-mark{background:none;box-shadow:none;border:0;overflow:visible}
+.brand-mark img{display:block;width:100%;height:auto;filter:drop-shadow(0 3px 4px #0008)}
+.page-hero{position:relative;isolation:isolate;overflow:hidden}
+.page-hero>*{position:relative;z-index:1;min-width:0}
+.page-hero[data-art="songs"]{--section-art:url("/studio-art/banner-songs.webp")}
+.page-hero[data-art="new"]{--section-art:url("/studio-art/banner-new.webp")}
+.page-hero[data-art="overview"]{--section-art:url("/studio-art/banner-overview.webp")}
+.page-hero[data-art="lyrics"]{--section-art:url("/studio-art/banner-lyrics.webp")}
+.page-hero[data-art="style"]{--section-art:url("/studio-art/banner-style.webp")}
+.page-hero[data-art="references"]{--section-art:url("/studio-art/banner-references.webp")}
+.page-hero[data-art="versions"]{--section-art:url("/studio-art/banner-history.webp")}
+
+.page-hero:is([data-art="songs"],[data-art="new"],[data-art="overview"],[data-art="lyrics"],[data-art="style"],[data-art="references"],[data-art="versions"]){padding-right:clamp(150px,26%,300px);min-height:128px}
+.page-hero:is([data-art="songs"],[data-art="new"],[data-art="overview"],[data-art="lyrics"],[data-art="style"],[data-art="references"],[data-art="versions"])::after{display:block;content:"";position:absolute;inset:0 0 0 auto;transform:none;width:48%;height:100%;background-image:linear-gradient(90deg,var(--panel),transparent 40%),var(--section-art);background-size:100% 100%,auto 100%;background-position:right center;background-repeat:no-repeat;opacity:.85;z-index:0;pointer-events:none}
+.song-cover-art{width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid #49635a;box-shadow:0 6px 12px #0006}
+.empty-library-art{display:block;width:min(240px,100%);height:auto;margin:0 auto 14px;border-radius:14px;box-shadow:0 10px 22px #0003}
+.launch-art{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover}
+.launch-canvas{background:linear-gradient(155deg,#20292a,#151b1d 65%);border-color:#415a52;box-shadow:0 24px 55px #0006,inset 0 1px 0 #ffffff10}
+.launch-canvas-body{margin:16px 20px;padding:0;border:0;background:transparent}
+.launch-canvas-body h3{margin:7px 0}
+.launch-canvas-sound{padding:8px 20px 18px}
+.benefit-art{display:block;width:132px;height:99px;object-fit:cover;border-radius:12px;border:1px solid #344d46;margin-bottom:14px;box-shadow:0 7px 14px #0005}
+.breakdown-tool-art{float:right;width:132px;height:99px;object-fit:cover;margin:0 0 12px 18px;border-radius:10px;border:1px solid #435a51;box-shadow:0 7px 14px #0005}
+.breakdown-tool .field:first-of-type{clear:both}
+.panel,.song-card,.page-hero{box-shadow:0 10px 26px #0003,inset 0 1px 0 #ffffff09}
+.nav.active,.tabs a.active{box-shadow:inset 0 1px 0 #ffffff14,0 3px 8px #0003}
+.studio-icon{filter:drop-shadow(0 1px 1px #0005)}
+button.primary,.primary.with-icon{box-shadow:0 3px 0 #477f70,0 7px 14px #0004,inset 0 1px 0 #ffffff55}
+button.primary:active,.primary.with-icon:active{box-shadow:0 1px 0 #477f70}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .song-card,.nav .studio-icon,.with-icon .studio-icon,.primary{transition:transform .16s ease,box-shadow .16s ease}
+ .song-card:hover{transform:translateY(-2px);box-shadow:0 14px 30px #0005,inset 0 1px 0 #ffffff10}
+ .nav:hover .studio-icon,.with-icon:hover .studio-icon{transform:translateY(-1px)}
+ .primary:not(:disabled):hover{transform:translateY(-1px)}
+}
+@media(max-width:1000px){.page-hero:is([data-art="songs"],[data-art="new"],[data-art="overview"],[data-art="lyrics"],[data-art="style"],[data-art="references"],[data-art="versions"]){padding-right:24px}.page-hero[data-art]::after{opacity:.23}}
+@media(max-width:720px){.page-hero:is([data-art="songs"],[data-art="new"],[data-art="overview"],[data-art="lyrics"],[data-art="style"],[data-art="references"],[data-art="versions"]){padding-right:18px;min-height:0}.page-hero[data-art]::after{width:64%;opacity:.20}.breakdown-tool-art{width:96px;height:72px;margin-left:10px}.benefit-art{width:120px;height:90px}}
+@media(prefers-reduced-motion:reduce){.song-card,.studio-icon,.primary{transition:none!important;transform:none!important}}
