@@ -247,9 +247,10 @@ class Studio:
         p=json.loads(r["package"])
         if sha(p)!=r["package_hash"]:raise ValueError("candidate integrity")
         return p,json.loads(r["validation"]),r["package_hash"]
-    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown",breakdown=None):
+    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown",breakdown=None,vocal_direction=None):
         bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(exclude,2000,"exclude",False);bounded(model,200,"model")
         if writer not in ("declared_external","synthetic_fixture"):raise ValueError("invalid writer provenance")
+        if breakdown is not None and vocal_direction is not None:raise ValueError("cannot combine instrumental breakdown and vocal direction")
         if not isinstance(style_parts,dict) or set(style_parts)!=set(STYLE_KEYS):raise ValueError("six style fields required")
         style="; ".join(bounded(style_parts[k],1000,k).strip() for k in STYLE_KEYS)
         with transaction(self.db) as c:
@@ -262,12 +263,20 @@ class Studio:
                 pkg=breakdown["package"]
                 if lyrics!=pkg["lyrics"] or exclude!=pkg["exclude"]:raise ValueError("compiled breakdown fields changed")
                 style=pkg["style"]
+            if vocal_direction is not None:
+                from song_studio_vocal_director import verify_vocal_package
+                if m["mode"]!="compose" or not verify_vocal_package(vocal_direction):raise ValueError("invalid compiled vocal direction or song mode")
+                vf=vocal_direction["fields"]
+                if title!=vf["title"] or lyrics!=vf["lyrics"] or exclude!=vf["exclude"]:raise ValueError("compiled vocal direction fields changed")
+                style=vf["style"]
             branches=[x["name"] for x in active["plan"]["payload"]["branches"]]
             if branch is not None and branch not in branches:raise ValueError("unknown branch")
             p={"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"style_parts":style_parts,"writer":writer,"model":model,"manifest_sha256":mh,"workflow":VERSION,"stage_refs":{k:active[k]["sha256"] for k in order},"branch":branch or branches[0],"parent_candidate_id":parent_candidate_id,"revision_note":revision_note}
             if breakdown is not None:
                 p["breakdown_execution"]=breakdown
                 p["arrangement_note"]=breakdown["package"]["arrangement_note"]
+            if vocal_direction is not None:
+                p["vocal_execution"]=vocal_direction
             if parent_candidate_id is not None:
                 bounded(revision_note,8000,"revision note")
                 parent,_,_=self._raw_candidate(c,rid,parent_candidate_id)
@@ -371,6 +380,13 @@ class Studio:
                     compiled=p["breakdown_execution"]
                     if not verify_breakdown(compiled) or any(p[k]!=compiled["package"][k] for k in ("lyrics","style","exclude","arrangement_note")):raise ValueError("compiled breakdown changed; review a new candidate")
                     provider_options.update({"model":p["model"],"duration":compiled["planned_seconds"],"duration_strict":True})
+                binding["provider_options_sha256"]=sha(provider_options)
+            elif "vocal_execution" in p:
+                from song_studio_vocal_director import verify_vocal_package
+                compiled=p["vocal_execution"]
+                if m["mode"]!="compose" or not verify_vocal_package(compiled) or any(p[k]!=compiled["fields"][k] for k in ("title","lyrics","style","exclude")):
+                    raise ValueError("compiled vocal direction changed; review a new candidate")
+                provider_options=dict(compiled["provider_options"])
                 binding["provider_options_sha256"]=sha(provider_options)
             receipts=[e["data"] for e in self._events(c,rid,"suno_handoff_prepared") if e["data"].get("candidate_id")==cid]
             if receipts:

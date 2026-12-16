@@ -40,4 +40,36 @@ class PublicCopy(unittest.TestCase):
             "Audio generated",
         ):
             self.assertNotIn(forbidden,section)
+    def test_managed_vocal_director_copy_clarity_and_honesty(self):
+        js=(ROOT/"song_studio_host.js").read_text(encoding="utf-8")
+        section=js.split("function vocalDirector(",1)[1].split("function lyrics(",1)[0]
+        for expected in (
+            "Vocal & duet director",
+            "Assign solo or duet voices to each lyric section, keep every word and production cue in place",
+            "Build vocal plan & prompts",
+            "Preview fields",
+            "Review vocal plan & prompts",
+            "Confirm vocal prompt check",
+            "Approve for Suno",
+            "Save & get Suno prompts",
+            "Ready to paste into Suno",
+            "Vocal cues bracketed on own lines",
+            "No unbracketed stage notes",
+            "Text prompts only — Suno generates the audio.",
+            "Suno can still swap or blend voices, so compare both clips Suno generates.",
+        ):
+            self.assertIn(expected,js)
+        for forbidden in (
+            "receipt_sha256",
+            "compiler_inputs",
+            "cross_field",
+            "background_methods",
+            "playbook_card",
+            "creator_selection_declared",
+            "suno_handoff_prepared",
+            "ALTERNATIVE_COMPARISONS",
+            "Audio generated",
+            "No sung stage notes",
+        ):
+            self.assertNotIn(forbidden,section)
 if __name__=="__main__":unittest.main()

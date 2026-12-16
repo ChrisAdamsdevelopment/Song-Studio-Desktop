@@ -610,7 +610,8 @@ def verify_experiment_controls(suite):
 
         for arm in arms:
             pkg = arm.get("package")
-            if not verify_vocal_package(pkg):
+            is_control = arm.get("arm_id") == "arm_a_anonymous_ab"
+            if not verify_vocal_package(pkg, allow_benchmark_controls=is_control):
                 failures.append(f"{eid}/{arm.get('arm_id')}: package failed verify_vocal_package.")
                 continue
             extracted = extract_performed_lyrics(pkg["fields"]["lyrics"])
@@ -653,13 +654,13 @@ def verify_experiment_controls(suite):
     }
 
 
-def evaluate_take_observation(package, observation):
+def evaluate_take_observation(package, observation, *, allow_benchmark_controls=False):
     """Score one generated audio take across all 7 required Vocal Director dimensions.
 
     Enforces that speaker separation and line-assignment accuracy require human
     listening (automated alignment alone cannot verify speaker identity).
     """
-    if not verify_vocal_package(package):
+    if not verify_vocal_package(package, allow_benchmark_controls=allow_benchmark_controls):
         raise ValueError("Cannot evaluate take against an unverified vocal package.")
     if not isinstance(observation, dict):
         raise ValueError("observation must be a mapping.")
@@ -887,14 +888,43 @@ def summarize_experiment_results(experiment, observations_by_arm, *, min_indepen
     arm_summaries = {}
     total_calls = 0
     all_blinded_human = True
+    seen_take_ids = {}
+    seen_call_arms = {}
 
     for arm_id, arm in arms.items():
+        if observations_by_arm and set(observations_by_arm) - set(arms):
+            unknown = sorted(set(observations_by_arm) - set(arms))[0]
+            raise ValueError(f"Observations supplied for unknown arm_id '{unknown}'.")
         raw_obs = (observations_by_arm or {}).get(arm_id) or []
-        evaluated = [evaluate_take_observation(arm["package"], obs) for obs in raw_obs]
-        # Cluster by call_id so 2 sibling takes from 1 call are never counted as 2 independent calls!
+        is_control = arm_id == "arm_a_anonymous_ab"
+        evaluated = [
+            evaluate_take_observation(arm["package"], obs, allow_benchmark_controls=is_control)
+            for obs in raw_obs
+        ]
+        # Reject duplicate take_ids, duplicate (call_id, take_index), >2 takes/call,
+        # and call_ids reused across different comparison arms!
         calls = {}
         for ev in evaluated:
-            calls.setdefault(ev["call_id"], []).append(ev)
+            tid = ev["take_id"]
+            cid = ev["call_id"]
+            t_idx = ev["take_index"]
+            if tid in seen_take_ids:
+                raise ValueError(
+                    f"Duplicate take_id '{tid}' detected across experiment observations "
+                    f"(arms '{seen_take_ids[tid]}' and '{arm_id}')."
+                )
+            seen_take_ids[tid] = arm_id
+            if cid in seen_call_arms and seen_call_arms[cid] != arm_id:
+                raise ValueError(
+                    f"Reused call_id '{cid}' across comparison arms '{seen_call_arms[cid]}' and '{arm_id}'."
+                )
+            seen_call_arms[cid] = arm_id
+            bucket = calls.setdefault(cid, [])
+            if any(existing["take_index"] == t_idx for existing in bucket):
+                raise ValueError(f"Duplicate take_index {t_idx} on call_id '{cid}' in arm '{arm_id}'.")
+            if len(bucket) >= TAKES_PER_CALL:
+                raise ValueError(f"call_id '{cid}' exceeds {TAKES_PER_CALL} takes per generation call.")
+            bucket.append(ev)
 
         indep_calls = len(calls)
         total_calls += indep_calls

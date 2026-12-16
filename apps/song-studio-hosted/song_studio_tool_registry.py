@@ -10,7 +10,7 @@ from typing import Any
 class BreakdownResult(BaseModel):
     result:dict[str,Any]
 
-WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback","prepare_suno_handoff","submit_instrumental_breakdown","refresh_song_methods"}
+WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback","prepare_suno_handoff","submit_instrumental_breakdown","submit_vocal_direction","refresh_song_methods"}
 
 def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,scope="song:studio"):
     def tool(fn):
@@ -43,6 +43,21 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
     def submit_instrumental_breakdown(run_id:str,title:str,duration:int=30,profile:str="deathcore",bpm:int=160,model:str="v6.1")->BreakdownResult:
         """Compile and persist an exact breakdown candidate in a planned instrumental-mode run. Review and explicit selection are still required. No provider dispatch."""
         return BreakdownResult(result=studio.submit_breakdown(run_id,title,duration,profile,bpm,model))
+    @tool
+    def build_vocal_direction(title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False)->BreakdownResult:
+        """Compile and validate a solo or multi-vocal performance package while preserving every performed lyric word and mid-section production cue. No song mutation, audio generation, or provider call."""
+        from song_studio_vocal_director import compile_vocal_direction,verify_vocal_package
+        result=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
+        if not verify_vocal_package(result,source_lyrics=lyrics):raise RuntimeError("Vocal direction package validation failed")
+        return BreakdownResult(result=result)
+    @tool
+    def submit_vocal_direction(run_id:str,title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False,parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None)->BreakdownResult:
+        """Compile and persist a verified vocal-direction candidate in a planned compose-mode run while preserving performed lyrics, non-vocal production cues, and existing musical style. Review and explicit creator selection are still required. No provider dispatch."""
+        from song_studio_vocal_director import compile_vocal_direction,verify_vocal_package
+        compiled=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
+        if not verify_vocal_package(compiled,source_lyrics=lyrics):raise RuntimeError("Vocal direction package validation failed")
+        fields=compiled["fields"]
+        return BreakdownResult(result=studio.submit(run_id,fields["title"],fields["lyrics"],compiled["style_parts"],fields["exclude"],parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model,vocal_direction=compiled))
     @tool
     def start_song(brief:str,mode:str="compose",source:str="",protected:list[str]|None=None,ratio:float|None=None,tolerance:float=.03,forbidden:list[str]|None=None,editable_lines:list[int]|None=None,compression_metric:str="words",revision_mode:str|None=None)->dict:
         """Create song intent and automatically retrieve applicable music methods. Use returned background_methods internally, never ask creator to choose research."""

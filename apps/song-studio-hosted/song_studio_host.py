@@ -252,7 +252,7 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
     @server.custom_route("/studio-art/{name}",methods=["GET"])
     async def studio_art(request):
         name=request.path_params["name"]
-        allowed={'app-icon-180.png': 'image/png', 'app-icon-192.png': 'image/png', 'app-icon-512.png': 'image/png', 'banner-history.webp': 'image/webp', 'banner-lyrics.webp': 'image/webp', 'banner-new.webp': 'image/webp', 'banner-overview.webp': 'image/webp', 'banner-references.webp': 'image/webp', 'banner-songs.webp': 'image/webp', 'banner-style.webp': 'image/webp', 'breakdown-tool.webp': 'image/webp', 'empty-library.webp': 'image/webp', 'favicon-16.png': 'image/png', 'favicon-32.png': 'image/png', 'favicon-48.png': 'image/png', 'favicon.ico': 'image/x-icon', 'hero.webp': 'image/webp', 'history-tool.webp': 'image/webp', 'lyrics-tool.webp': 'image/webp', 'metallic-horizontal-logo.png': 'image/png', 'social-preview-1200x630.png': 'image/png', 'song-cover.webp': 'image/webp', 'songwriter-engine-horizontal.svg': 'image/svg+xml', 'songwriter-engine-mark.svg': 'image/svg+xml', 'sound-tool.webp': 'image/webp'}
+        allowed={'app-icon-180.png': 'image/png', 'app-icon-192.png': 'image/png', 'app-icon-512.png': 'image/png', 'banner-history.webp': 'image/webp', 'banner-lyrics.webp': 'image/webp', 'banner-new.webp': 'image/webp', 'banner-overview.webp': 'image/webp', 'banner-references.webp': 'image/webp', 'banner-songs.webp': 'image/webp', 'banner-style.webp': 'image/webp', 'breakdown-tool.webp': 'image/webp', 'duet-tool.webp': 'image/webp', 'empty-library.webp': 'image/webp', 'favicon-16.png': 'image/png', 'favicon-32.png': 'image/png', 'favicon-48.png': 'image/png', 'favicon.ico': 'image/x-icon', 'hero.webp': 'image/webp', 'history-tool.webp': 'image/webp', 'lyrics-tool.webp': 'image/webp', 'metallic-horizontal-logo.png': 'image/png', 'social-preview-1200x630.png': 'image/png', 'song-cover.webp': 'image/webp', 'songwriter-engine-horizontal.svg': 'image/svg+xml', 'songwriter-engine-mark.svg': 'image/svg+xml', 'sound-tool.webp': 'image/webp', 'vocal-tool.webp': 'image/webp'}
         if name not in allowed:
             return secure_headers(PlainTextResponse("Not found",status_code=404))
         response=FileResponse(HERE/"studio_art"/name,media_type=allowed[name])
@@ -345,6 +345,26 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
         except BreakdownConflictError as exc:return secure_headers(JSONResponse({"error":str(exc)},status_code=409))
         except BreakdownInputError as exc:return secure_headers(JSONResponse({"error":str(exc)},status_code=400))
         except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"Invalid breakdown request."},status_code=400))
+    @server.custom_route("/api/songs/vocal",methods=["GET","POST"])
+    async def managed_vocal(request):
+        from song_studio_managed_vocal import VocalConflictError,VocalInputError,dispatch_vocal_action,vocal_state
+        try:
+            await run_in_threadpool(verify_request,request)
+            if request.method=="GET":
+                if set(request.query_params.keys())!={"run_id"}:raise VocalInputError("Invalid vocal query.")
+                result=await run_in_threadpool(vocal_state,ws,request.query_params["run_id"])
+                return secure_headers(JSONResponse(result))
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>196608:raise VocalInputError("Vocal request too large.")
+            b=json.loads(raw)
+            result=await run_in_threadpool(dispatch_vocal_action,ws,b)
+            return secure_headers(JSONResponse(result))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except VocalConflictError as exc:return secure_headers(JSONResponse({"error":str(exc)},status_code=409))
+        except VocalInputError as exc:return secure_headers(JSONResponse({"error":str(exc)},status_code=400))
+        except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"Invalid vocal director request."},status_code=400))
     @server.custom_route("/api/songs/save",methods=["POST"])
     async def save_song(request):
         try:

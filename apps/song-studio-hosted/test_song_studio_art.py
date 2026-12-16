@@ -16,7 +16,7 @@ class ArtTests(unittest.TestCase):
         key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
         v=OwnerVerifier(s,SimpleNamespace(get_signing_key_from_jwt=lambda t:SimpleNamespace(key=key.public_key())))
         with TestClient(create_app(s,Memory(),v),base_url=s.origin) as c:
-            self.assertEqual(len(list(assets.iterdir())),25)
+            self.assertEqual(len(list(assets.iterdir())),27)
             for f in assets.iterdir():
                 response=c.get("/studio-art/"+f.name)
                 self.assertEqual(response.status_code,200,f.name)

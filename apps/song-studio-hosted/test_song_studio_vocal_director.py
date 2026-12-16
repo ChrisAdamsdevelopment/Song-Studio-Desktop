@@ -187,7 +187,15 @@ Never spellcheck st-st-static pain (RED! RED! RED!)"""
             allow_lyric_revision=True,
             revision_authorization="Creator explicitly requested adding parenthetical shout echo.",
         )
-        self.assertTrue(verify_vocal_package(auth_pkg, source_lyrics="[Chorus]\nRaise the signal high"))
+        # Default verify_vocal_package rejects self-declared allow_lyric_revision=True unless server caller permits it!
+        self.assertFalse(verify_vocal_package(auth_pkg, source_lyrics="[Chorus]\nRaise the signal high"))
+        self.assertTrue(
+            verify_vocal_package(
+                auth_pkg,
+                source_lyrics="[Chorus]\nRaise the signal high",
+                allow_authorized_revision=True,
+            )
+        )
         self.assertIn("(SIGNAL HIGH!)", auth_pkg["fields"]["lyrics"])
         self.assertIsNotNone(auth_pkg["validation_receipt"]["lyric_preservation"]["performed_diff"])
 
@@ -289,6 +297,99 @@ Never spellcheck st-st-static pain (RED! RED! RED!)"""
                 cast_type="rap_sung_contrast",
                 exclude="rap, acoustic folk",
             )
+
+    def test_mid_section_production_cues_instrumental_breaks_and_recalculated_hash_forgery(self):
+        # Exact SWE-136 independent review reproduction + tempo, instrumental break, transition, and final cues:
+        cued_lyrics = """[Verse 1]
+[Vocal: Old conflicting vocal cue that should be replaced]
+[Vocal Delivery: Old conflicting delivery cue]
+First line of this song
+[Beat: Double kick enters]
+Second line of this song
+[Tempo: Half-time drop at 72 BPM feel]
+Third line with (INTENTIONAL AD-LIB!) and RUUUUN!
+
+[Instrumental Break]
+[Guitar: Syncopated low palm-muted riff]
+[Transition: Reverse cymbal swell into chorus]
+
+[Chorus]
+Fourth line opening the hook
+[Arrangement: Full choir and crash cymbals open wide]
+Fifth line closing the hook
+
+[Outro]
+Final line of this song
+[Beat: Synchronized band hit and short decay]
+[End]"""
+
+        for pattern in PERFORMANCE_PATTERNS:
+            assignments = [{"section": "Verse 1", "pattern": pattern, "primary_voice": "voice_1"}]
+            if pattern == "line_by_line_exchange":
+                assignments[0]["turn_lines"] = 1
+            pkg = compile_vocal_direction(
+                title="Cue Placement Regression",
+                lyrics=cued_lyrics,
+                cast_type="two_male_voices",
+                section_assignments=assignments,
+                existing_style="Progressive metalcore; 144 BPM, 4/4; drop-tuned 7-string guitars; dry punchy snare",
+            )
+            self.assertTrue(verify_vocal_package(pkg, source_lyrics=cued_lyrics), pattern)
+            out = pkg["fields"]["lyrics"]
+            # Conflicting old vocal cues must be replaced, never duplicated.
+            self.assertNotIn("Old conflicting vocal cue", out)
+            self.assertNotIn("Old conflicting delivery cue", out)
+            # Non-vocal cues must retain exact relative positions between lyric lines!
+            idx_l1 = out.index("First line of this song")
+            idx_beat = out.index("[Beat: Double kick enters]")
+            idx_l2 = out.index("Second line of this song")
+            idx_tempo = out.index("[Tempo: Half-time drop at 72 BPM feel]")
+            idx_l3 = out.index("Third line with (INTENTIONAL AD-LIB!) and RUUUUN!")
+            idx_inst = out.index("[Instrumental Break]")
+            idx_gtr = out.index("[Guitar: Syncopated low palm-muted riff]")
+            idx_trans = out.index("[Transition: Reverse cymbal swell into chorus]")
+            idx_l4 = out.index("Fourth line opening the hook")
+            idx_arr = out.index("[Arrangement: Full choir and crash cymbals open wide]")
+            idx_l5 = out.index("Fifth line closing the hook")
+            idx_l6 = out.index("Final line of this song")
+            idx_out_beat = out.index("[Beat: Synchronized band hit and short decay]")
+            idx_end = out.index("[End]")
+            self.assertLess(idx_l1, idx_beat, pattern)
+            self.assertLess(idx_beat, idx_l2, pattern)
+            self.assertLess(idx_l2, idx_tempo, pattern)
+            self.assertLess(idx_tempo, idx_l3, pattern)
+            self.assertLess(idx_l3, idx_inst, pattern)
+            self.assertLess(idx_inst, idx_gtr, pattern)
+            self.assertLess(idx_gtr, idx_trans, pattern)
+            self.assertLess(idx_trans, idx_l4, pattern)
+            self.assertLess(idx_l4, idx_arr, pattern)
+            self.assertLess(idx_arr, idx_l5, pattern)
+            self.assertLess(idx_l5, idx_l6, pattern)
+            self.assertLess(idx_l6, idx_out_beat, pattern)
+            self.assertLess(idx_out_beat, idx_end, pattern)
+
+            # Instrumental Break section must NOT receive any [Vocal: ...] tag.
+            inst_block = out.split("[Instrumental Break]", 1)[1].split("[Chorus]", 1)[0]
+            self.assertNotIn("[Vocal:", inst_block)
+
+            # Existing non-vocal Style clauses are preserved intact!
+            for clause in ("Progressive metalcore", "144 BPM, 4/4", "drop-tuned 7-string guitars", "dry punchy snare"):
+                self.assertIn(clause, pkg["fields"]["style"])
+
+        # Adversarial hash-recalculation forgery test:
+        # Even if an attacker mutates Style/Lyrics/Manifest AND recalculates every SHA-256 digest,
+        # verify_vocal_package re-executes the compiler and rejects the forged package!
+        from song_studio_vocal_director import digest as vd_digest
+        forged = copy.deepcopy(pkg)
+        forged["fields"]["style"] += "; injected unauthorized prompt text"
+        forged["validation_receipt"]["fields_sha256"] = vd_digest(forged["fields"])
+        core = {k: v for k, v in forged["validation_receipt"].items() if k != "receipt_sha256"}
+        forged["validation_receipt"]["receipt_sha256"] = vd_digest(core)
+        self.assertFalse(verify_vocal_package(forged))
+
+        # Swapping compiler_inputs['lyrics'] is also caught when verifying against authoritative source_lyrics!
+        alt_pkg = compile_vocal_direction(title="Swapped", lyrics="[Verse 1]\nDifferent line altogether", cast_type="solo")
+        self.assertFalse(verify_vocal_package(alt_pkg, source_lyrics=cued_lyrics))
 
     def test_compatibility_with_existing_song_studio_submission_and_handoff(self):
         pkg = compile_vocal_direction(
@@ -467,7 +568,7 @@ class ControlledExperimentAndEvaluationTests(unittest.TestCase):
                 "overall_musical_quality": 2,
             },
         }
-        ev_bad = evaluate_take_observation(arm_a_pkg, defective_obs)
+        ev_bad = evaluate_take_observation(arm_a_pkg, defective_obs, allow_benchmark_controls=True)
         self.assertFalse(ev_bad["technical_gate_pass"])
         self.assertEqual(ev_bad["metrics"]["assignment_accuracy"]["exact_line_accuracy"], 0.5)
         self.assertEqual(ev_bad["metrics"]["assignment_accuracy"]["swap_rate"], 0.5)
@@ -523,6 +624,27 @@ class ControlledExperimentAndEvaluationTests(unittest.TestCase):
         # Because independent_calls (1) < min_independent_calls (5), format_proven MUST remain False!
         self.assertEqual(summary["evidence_grade"], "preliminary_insufficient_sample")
         self.assertFalse(summary["format_proven"])
+
+        # Duplicate take_id within an arm is rejected!
+        with self.assertRaisesRegex(ValueError, "Duplicate take_id"):
+            summarize_experiment_results(
+                exp1,
+                {"arm_a_anonymous_ab": [defective_obs], "arm_b_four_axis_profiles": [good_obs_1, good_obs_1]},
+            )
+        # Duplicate take_index on the same call_id is rejected!
+        dup_idx_obs = {**copy.deepcopy(good_obs_2), "take_id": "take-b1-dupidx", "take_index": 1}
+        with self.assertRaisesRegex(ValueError, "Duplicate take_index"):
+            summarize_experiment_results(
+                exp1,
+                {"arm_a_anonymous_ab": [defective_obs], "arm_b_four_axis_profiles": [good_obs_1, dup_idx_obs]},
+            )
+        # Reused call_id across different comparison arms is rejected!
+        cross_arm_reuse = {**copy.deepcopy(good_obs_1), "call_id": "call-a1", "take_id": "take-cross-2", "take_index": 2}
+        with self.assertRaisesRegex(ValueError, "Reused call_id"):
+            summarize_experiment_results(
+                exp1,
+                {"arm_a_anonymous_ab": [defective_obs], "arm_b_four_axis_profiles": [cross_arm_reuse]},
+            )
 
 
 if __name__ == "__main__":

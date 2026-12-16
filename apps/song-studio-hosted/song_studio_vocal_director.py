@@ -17,6 +17,7 @@ import hashlib
 import json
 import re
 from copy import deepcopy
+from song_studio_workflow import revision_diff
 
 SKILL_ID = "vocal-duet-director"
 VERSION = "1.0.0"
@@ -403,7 +404,7 @@ _INLINE_SPEAKER_PREFIX_RE = re.compile(
     re.I,
 )
 _SECTION_HEADER_RE = re.compile(
-    r"^\s*\[((?:intro|verse|pre[- ]?chorus|chorus|hook|post[- ]?chorus|bridge|build[- ]?up|build|pre[- ]?drop|drop|breakdown|strip[- ]?back|interlude|instrumental(?:\s+break)?|guitar\s+solo|solo|final\s+chorus|final\s+assault|outro|end)\b[^\]]*)\]\s*$",
+    r"^\s*\[((?:intro|verse|pre[- ]?chorus|chorus|hook|post[- ]?chorus|bridge|build[- ]?up|build|pre[- ]?drop|drop|breakdown|strip[- ]?back|interlude|instrumental(?:\s+break)?|guitar\s+solo|solo|final\s+chorus|final\s+assault|outro)\b[^\]]*)\]\s*$",
     re.I,
 )
 _STANDALONE_BRACKET_RE = re.compile(r"^\s*\[([^\[\]\r\n]+)\]\s*$")
@@ -591,52 +592,104 @@ def measure_cast_contrast(voices):
     }
 
 
-def extract_performed_lyrics(lyrics_text):
-    """Extract ordered performed lyric lines and exact word tokens, excluding standalone [Bracket] meta-cues.
+def _is_vocal_only_annotation(detail_text):
+    """Return True when a combined '[Section: detail]' suffix describes only vocal delivery."""
+    low = detail_text.casefold()
+    non_vocal_terms = (
+        "kick", "drum", "snare", "cymbal", "guitar", "riff", "chug", "bass",
+        "synth", "piano", "tempo", "bpm", "half-time", "halftime", "stop",
+        "silence", "drop", "solo", "instrument", "band", "beat", "chord",
+    )
+    if any(t in low for t in non_vocal_terms):
+        return False
+    vocal_terms = (
+        "vocal", "scream", "whisper", "spoken", "sung", "sing", "rap",
+        "harmony", "unison", "call and response", "call-and-response",
+        "delivery", "chorus", "chant", "growl", "belt", "falsetto",
+    )
+    return any(t in low for t in vocal_terms)
 
-    Preserves inline (Parenthetical) sung/shouted response words, punctuation,
-    case (ALL CAPS), and intentional orthographic elongations/stutters.
+
+def extract_performed_lyrics(lyrics_text):
+    """Extract ordered performed lyric lines, non-vocal production cues, and exact word tokens.
+
+    Excludes standalone vocal-direction meta-brackets ([Vocal: ...], [Vocals: ...],
+    [Vocal Delivery: ...], [Voice: ...]) and [Section] headers from performed_lines,
+    while separately tracking the exact interleaved sequence of section boundaries,
+    non-vocal production cues ([Beat: ...], [Tempo: ...], [Transition: ...], [End], etc.),
+    and performed lyric lines so non-vocal cue positions are verified 1-to-1.
     """
     if not isinstance(lyrics_text, str):
         raise ValueError("Lyrics must be a string.")
     performed_lines = []
+    non_vocal_cues = []
+    interleaved_stream = []
     words = []
     for raw_line in lyrics_text.splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue
+        m_sec = _SECTION_HEADER_RE.match(stripped)
+        if m_sec:
+            raw_header = m_sec.group(1).strip()
+            base_label = raw_header.split(":", 1)[0].strip()
+            interleaved_stream.append({"kind": "section", "label": base_label.casefold()})
+            if ":" in raw_header:
+                inline_detail = raw_header.split(":", 1)[1].strip()
+                if inline_detail and not _is_vocal_only_annotation(inline_detail):
+                    cue_line = f"[Arrangement: {inline_detail}]"
+                    non_vocal_cues.append(cue_line)
+                    interleaved_stream.append({"kind": "cue", "text": cue_line})
+            continue
         if _STANDALONE_BRACKET_RE.fullmatch(stripped):
+            if _VOCAL_META_BRACKET_RE.fullmatch(stripped):
+                continue
+            non_vocal_cues.append(stripped)
+            interleaved_stream.append({"kind": "cue", "text": stripped})
             continue
         performed_lines.append(stripped)
+        interleaved_stream.append({"kind": "lyric", "text": stripped})
         words.extend(_WORD_TOKEN_RE.findall(stripped))
     return {
         "performed_lines": performed_lines,
+        "non_vocal_cues": non_vocal_cues,
+        "interleaved_stream": interleaved_stream,
         "words": words,
         "line_count": len(performed_lines),
+        "cue_count": len(non_vocal_cues),
         "word_count": len(words),
         "lines_sha256": digest(performed_lines),
         "words_sha256": digest(words),
+        "stream_sha256": digest(interleaved_stream),
     }
 
 
-from song_studio_workflow import revision_diff
-
-
 def verify_lyric_preservation(source_lyrics, compiled_lyrics, *, allow_lyric_revision=False, revision_authorization=""):
-    """Verify every original performed lyric word and line survived compilation unchanged."""
+    """Verify every original performed lyric word, line, and non-vocal cue position survived unchanged."""
     before = extract_performed_lyrics(source_lyrics)
     after = extract_performed_lyrics(compiled_lyrics)
     exact_lines = before["performed_lines"] == after["performed_lines"]
     exact_words = before["words"] == after["words"]
+    exact_cues = before["non_vocal_cues"] == after["non_vocal_cues"]
+    source_has_sections = any(x["kind"] == "section" for x in before["interleaved_stream"])
+    if source_has_sections:
+        exact_stream = before["interleaved_stream"] == after["interleaved_stream"]
+    else:
+        exact_stream = (
+            [x for x in before["interleaved_stream"] if x["kind"] != "section"]
+            == [x for x in after["interleaved_stream"] if x["kind"] != "section"]
+        )
     diff_info = None
     if not allow_lyric_revision:
-        if not exact_lines or not exact_words:
+        if not exact_lines or not exact_words or not exact_cues or not exact_stream:
             raise ValueError(
-                "Lyric preservation check failed: compiled package altered original performed lyric words or lines "
-                "without explicit revision authorization."
+                "Lyric and production-cue preservation check failed: compiled package altered performed words, "
+                "lines, or relative non-vocal cue positions without explicit revision authorization."
             )
         auth_status = "strict_verbatim_preserved"
     else:
+        if not exact_cues:
+            raise ValueError("Non-vocal production cues must retain exact order and text during vocal compilation.")
         if not isinstance(revision_authorization, str) or len(revision_authorization.strip()) < 12:
             raise ValueError("Explicit revision_authorization rationale (>=12 chars) is required when allow_lyric_revision=True.")
         auth_status = "authorized_revision"
@@ -645,14 +698,19 @@ def verify_lyric_preservation(source_lyrics, compiled_lyrics, *, allow_lyric_rev
     return {
         "exact_lines_preserved": exact_lines,
         "exact_words_preserved": exact_words,
+        "exact_non_vocal_cues_preserved": exact_cues,
+        "exact_cue_positions_preserved": exact_stream,
         "source_line_count": before["line_count"],
         "compiled_line_count": after["line_count"],
+        "non_vocal_cue_count": after["cue_count"],
         "source_word_count": before["word_count"],
         "compiled_word_count": after["word_count"],
         "source_words_sha256": before["words_sha256"],
         "compiled_words_sha256": after["words_sha256"],
         "source_lines_sha256": before["lines_sha256"],
         "compiled_lines_sha256": after["lines_sha256"],
+        "source_stream_sha256": before["stream_sha256"],
+        "compiled_stream_sha256": after["stream_sha256"],
         "revision_authorized": bool(allow_lyric_revision),
         "authorization_status": auth_status,
         "performed_diff": diff_info,
@@ -699,13 +757,14 @@ def inspect_lyric_hazards(lyrics_text, *, allow_anonymous_labels=False):
 
 
 def parse_lyric_sections(lyrics_text):
-    """Parse existing user lyrics into ordered sections without mutating a single performed word.
+    """Parse existing user lyrics into ordered sections preserving exact mid-section cue positions.
 
-    - Recognizes standard [Section] headers ([Verse 1], [Chorus], [Bridge], etc.).
-    - Preserves non-vocal section arrangement brackets (e.g., [Guitar Solo], [Arrangement: ...])
-      attached to the section while separating legacy [Vocal: ...] / [Vocal Delivery: ...] tags so
-      new vocal-direction headers do not stack duplicate conflicting vocal cues.
-    - Splits plain untagged multi-stanza lyrics on blank lines into Verse 1, Verse 2, ... (or Verse 1 if single block).
+    Each section contains an ordered `items` list of `{"kind": "lyric", "text": ...}`
+    and `{"kind": "cue", "text": ...}` entries so non-vocal production instructions
+    ([Beat: ...], [Tempo: ...], [Transition: ...], [Vintage Sample], [End], etc.)
+    stay at their exact position before, between, or after lyric lines. Only
+    conflicting standalone vocal-direction tags ([Vocal: ...], [Vocals: ...],
+    [Vocal Delivery: ...], [Voice: ...]) are stripped for replacement.
     """
     if not isinstance(lyrics_text, str) or not lyrics_text.strip():
         raise ValueError("Provide nonempty lyrics to compile vocal direction.")
@@ -715,31 +774,30 @@ def parse_lyric_sections(lyrics_text):
 
     if not has_explicit_headers:
         stanzas = []
-        current_lines = []
-        preserved_cues = []
+        current_items = []
         for raw_line in lines:
             stripped = raw_line.strip()
             if not stripped:
-                if current_lines:
-                    stanzas.append((current_lines, preserved_cues))
-                    current_lines = []
-                    preserved_cues = []
+                if current_items:
+                    stanzas.append(current_items)
+                    current_items = []
                 continue
             if _STANDALONE_BRACKET_RE.fullmatch(stripped):
                 if not _VOCAL_META_BRACKET_RE.fullmatch(stripped):
-                    preserved_cues.append(stripped)
+                    current_items.append({"kind": "cue", "text": stripped})
             else:
-                current_lines.append(stripped)
-        if current_lines or preserved_cues:
-            stanzas.append((current_lines, preserved_cues))
+                current_items.append({"kind": "lyric", "text": stripped})
+        if current_items:
+            stanzas.append(current_items)
         sections = []
-        for idx, (s_lines, s_cues) in enumerate(stanzas, 1):
+        for idx, items in enumerate(stanzas, 1):
+            lyric_lines = [x["text"] for x in items if x["kind"] == "lyric"]
             sections.append(
                 {
                     "index": idx - 1,
                     "label": f"Verse {idx}",
-                    "lyric_lines": s_lines,
-                    "preserved_cues": s_cues,
+                    "items": items,
+                    "lyric_lines": lyric_lines,
                 }
             )
         if not sections or not any(s["lyric_lines"] for s in sections):
@@ -748,8 +806,7 @@ def parse_lyric_sections(lyrics_text):
 
     sections = []
     current = None
-    pre_header_lines = []
-    pre_header_cues = []
+    pre_header_items = []
 
     for raw_line in lines:
         stripped = raw_line.strip()
@@ -757,25 +814,28 @@ def parse_lyric_sections(lyrics_text):
             continue
         m_sec = _SECTION_HEADER_RE.match(stripped)
         if m_sec:
-            if pre_header_lines or pre_header_cues:
+            if pre_header_items:
                 sections.append(
                     {
                         "index": len(sections),
                         "label": "Intro",
-                        "lyric_lines": pre_header_lines,
-                        "preserved_cues": pre_header_cues,
+                        "items": pre_header_items,
+                        "lyric_lines": [x["text"] for x in pre_header_items if x["kind"] == "lyric"],
                     }
                 )
-                pre_header_lines = []
-                pre_header_cues = []
+                pre_header_items = []
             raw_header = m_sec.group(1).strip()
-            # If historical combined header like "[Chorus: screamed call and response]", keep base section name cleanly.
             clean_label = raw_header.split(":", 1)[0].strip()
+            initial_items = []
+            if ":" in raw_header:
+                inline_detail = raw_header.split(":", 1)[1].strip()
+                if inline_detail and not _is_vocal_only_annotation(inline_detail):
+                    initial_items.append({"kind": "cue", "text": f"[Arrangement: {inline_detail}]"})
             current = {
                 "index": len(sections),
                 "label": clean_label,
+                "items": initial_items,
                 "lyric_lines": [],
-                "preserved_cues": [],
             }
             sections.append(current)
             continue
@@ -783,24 +843,27 @@ def parse_lyric_sections(lyrics_text):
         if _STANDALONE_BRACKET_RE.fullmatch(stripped):
             if _VOCAL_META_BRACKET_RE.fullmatch(stripped):
                 continue
+            item = {"kind": "cue", "text": stripped}
             if current is None:
-                pre_header_cues.append(stripped)
+                pre_header_items.append(item)
             else:
-                current["preserved_cues"].append(stripped)
+                current["items"].append(item)
             continue
 
+        item = {"kind": "lyric", "text": stripped}
         if current is None:
-            pre_header_lines.append(stripped)
+            pre_header_items.append(item)
         else:
+            current["items"].append(item)
             current["lyric_lines"].append(stripped)
 
-    if pre_header_lines or pre_header_cues:
+    if pre_header_items:
         sections.append(
             {
                 "index": len(sections),
                 "label": "Verse 1",
-                "lyric_lines": pre_header_lines,
-                "preserved_cues": pre_header_cues,
+                "items": pre_header_items,
+                "lyric_lines": [x["text"] for x in pre_header_items if x["kind"] == "lyric"],
             }
         )
 
@@ -896,6 +959,38 @@ def _build_vocal_style_clause(cast_type, voices, section_manifest):
     )
 
 
+def _strip_existing_vocal_clauses(existing_style):
+    """Preserve all non-vocal musical/production clauses from an existing Style string."""
+    if not isinstance(existing_style, str) or not existing_style.strip():
+        return []
+    # Never carry over legacy 'Arrangement plan:' metadata inside Style.
+    cleaned = re.sub(r"(?:^|;)\s*Arrangement plan:[^;]*", "", existing_style, flags=re.I)
+    kept = []
+    for raw_part in cleaned.split(";"):
+        part = raw_part.strip()
+        if not part:
+            continue
+        low = part.casefold()
+        if (
+            low.startswith("contrasting dual-vocal arrangement pairing ")
+            or low in ("clear speaker separation", "distinct dual-vocal contrast")
+            or (" lead vocal with " in low and low.count(",") >= 3)
+            or any(
+                low.startswith(prefix)
+                for prefix in (
+                    "distinct section-by-section vocal handoffs",
+                    "back-and-forth vocal exchanges",
+                    "interlocking call-and-response answers",
+                    "octave-locked unison hooks",
+                    "two-part harmony choruses",
+                )
+            )
+        ):
+            continue
+        kept.append(part)
+    return kept
+
+
 def compile_vocal_direction(
     *,
     title,
@@ -905,6 +1000,7 @@ def compile_vocal_direction(
     voices=None,
     section_assignments=None,
     musical_style=None,
+    existing_style="",
     exclude="",
     forbidden_style_terms=None,
     model="v6.1",
@@ -1038,6 +1134,7 @@ def compile_vocal_direction(
                 raise ValueError(f"Unknown secondary_voice '{secondary_id}' on section '{sec_label}'.")
         secondary = voice_by_id[secondary_id] if secondary_id else None
 
+        sec_items = [dict(it) for it in sec["items"]]
         injected = spec.get("inject_responses")
         if injected:
             if not allow_lyric_revision:
@@ -1047,27 +1144,32 @@ def compile_vocal_direction(
             if not isinstance(injected, list) or any(not isinstance(x, str) or not x.strip() for x in injected):
                 raise ValueError("inject_responses must be a list of nonempty sung response strings.")
             updated_lines = []
-            for idx_l, base_line in enumerate(s_lines):
-                if idx_l < len(injected):
-                    resp_clean = injected[idx_l].strip()
+            lyr_cursor = 0
+            for it in sec_items:
+                if it["kind"] != "lyric":
+                    continue
+                base_line = it["text"]
+                if lyr_cursor < len(injected):
+                    resp_clean = injected[lyr_cursor].strip()
                     if not (resp_clean.startswith("(") and resp_clean.endswith(")")):
                         resp_clean = f"({resp_clean})"
                     check_h = inspect_lyric_hazards(resp_clean, allow_anonymous_labels=allow_anonymous_labels)
                     if check_h["parenthetical_stage_directions"]:
                         raise ValueError("inject_responses must contain performable words, never stage directions.")
-                    updated_lines.append(f"{base_line} {resp_clean}")
-                else:
-                    updated_lines.append(base_line)
+                    base_line = f"{base_line} {resp_clean}"
+                    it["text"] = base_line
+                updated_lines.append(base_line)
+                lyr_cursor += 1
             s_lines = updated_lines
 
         block_lines = [f"[{sec_label}]"]
-        block_lines.extend(sec["preserved_cues"])
 
         reset_needed = previous_active_voice is not None and previous_active_voice != primary_id
         turns_recorded = []
 
         if not s_lines:
-            # Instrumental/cue-only section preserved intact.
+            for it in sec_items:
+                block_lines.append(it["text"])
             turns_recorded.append({"voice_ids": [], "line_count": 0, "mode": "instrumental_break"})
         elif pattern in ("solo_lead", "section_handoff"):
             emit_cue = (
@@ -1081,7 +1183,8 @@ def compile_vocal_direction(
             if emit_cue:
                 block_lines.extend(_voice_header_lines(primary, include_delivery=True, reset_from_prior=reset_needed))
             seen_voices.add(primary_id)
-            block_lines.extend(s_lines)
+            for it in sec_items:
+                block_lines.append(it["text"])
             previous_active_voice = primary_id
             turns_recorded.append({"voice_ids": [primary_id], "line_count": len(s_lines), "mode": pattern})
 
@@ -1099,26 +1202,39 @@ def compile_vocal_direction(
                     "2-4 line phrase blocks or complete-section ownership reduce voice-swap risk."
                 )
             order = [primary, secondary]
-            turn_idx = 0
-            for start in range(0, len(s_lines), turn_size):
-                speaker = order[turn_idx % 2]
-                chunk = s_lines[start : start + turn_size]
-                if turn_idx > 0 and anchor_strategy == "repeated_descriptive_handoff":
-                    block_lines.append("")
-                if anchor_strategy == "repeated_descriptive_handoff":
-                    # Include full delivery on first two turns of section, compact anchor on subsequent rapid turns.
-                    block_lines.extend(_voice_header_lines(speaker, include_delivery=(turn_idx < 2)))
-                elif anchor_strategy == "anonymous_ab_control":
-                    block_lines.extend(_voice_header_lines(speaker, include_delivery=False))
-                elif anchor_strategy == "section_header_only" and turn_idx == 0:
-                    block_lines.append(f"[Vocal: {primary['anchor']} alternating with {secondary['anchor']}]")
-                seen_voices.add(speaker["id"])
-                block_lines.extend(chunk)
-                previous_active_voice = speaker["id"]
+            lyr_idx = 0
+            current_turn_count = 0
+            current_turn_speaker = None
+            for it in sec_items:
+                if it["kind"] == "cue":
+                    block_lines.append(it["text"])
+                    continue
+                if lyr_idx % turn_size == 0:
+                    if current_turn_speaker is not None and current_turn_count > 0:
+                        turns_recorded.append(
+                            {"voice_ids": [current_turn_speaker["id"]], "line_count": current_turn_count, "mode": "turn_exchange"}
+                        )
+                    turn_idx = lyr_idx // turn_size
+                    speaker = order[turn_idx % 2]
+                    current_turn_speaker = speaker
+                    current_turn_count = 0
+                    if turn_idx > 0 and anchor_strategy == "repeated_descriptive_handoff":
+                        block_lines.append("")
+                    if anchor_strategy == "repeated_descriptive_handoff":
+                        block_lines.extend(_voice_header_lines(speaker, include_delivery=(turn_idx < 2)))
+                    elif anchor_strategy == "anonymous_ab_control":
+                        block_lines.extend(_voice_header_lines(speaker, include_delivery=False))
+                    elif anchor_strategy == "section_header_only" and turn_idx == 0:
+                        block_lines.append(f"[Vocal: {primary['anchor']} alternating with {secondary['anchor']}]")
+                    seen_voices.add(speaker["id"])
+                    previous_active_voice = speaker["id"]
+                block_lines.append(it["text"])
+                current_turn_count += 1
+                lyr_idx += 1
+            if current_turn_speaker is not None and current_turn_count > 0:
                 turns_recorded.append(
-                    {"voice_ids": [speaker["id"]], "line_count": len(chunk), "mode": "turn_exchange"}
+                    {"voice_ids": [current_turn_speaker["id"]], "line_count": current_turn_count, "mode": "turn_exchange"}
                 )
-                turn_idx += 1
 
         elif pattern == "call_and_response":
             has_inline_parens = any(_PAREN_SPAN_RE.search(line) for line in s_lines)
@@ -1129,12 +1245,13 @@ def compile_vocal_direction(
             elif anchor_strategy != "global_style_only":
                 block_lines.append(f"[Vocal: {primary['anchor']} lead with {secondary['anchor']} answers]")
                 block_lines.append(
-                    f"[Vocal Delivery: Call-and-response interplay; parenthetical words shouted or sung by second voice]"
+                    "[Vocal Delivery: Call-and-response interplay; parenthetical words shouted or sung by second voice]"
                     if has_inline_parens
                     else f"[Vocal Delivery: {primary['delivery_cue']}]"
                 )
             if has_inline_parens or len(s_lines) == 1:
-                block_lines.extend(s_lines)
+                for it in sec_items:
+                    block_lines.append(it["text"])
                 turns_recorded.append(
                     {
                         "voice_ids": [primary_id, secondary["id"]],
@@ -1143,19 +1260,23 @@ def compile_vocal_direction(
                     }
                 )
             else:
-                # Alternate existing call lines and existing response lines without altering any word!
-                for idx_line, line_text in enumerate(s_lines):
-                    speaker = primary if idx_line % 2 == 0 else secondary
-                    if anchor_strategy == "repeated_descriptive_handoff" and idx_line > 0:
+                lyr_idx = 0
+                for it in sec_items:
+                    if it["kind"] == "cue":
+                        block_lines.append(it["text"])
+                        continue
+                    speaker = primary if lyr_idx % 2 == 0 else secondary
+                    if anchor_strategy == "repeated_descriptive_handoff" and lyr_idx > 0:
                         block_lines.append(f"[Vocal: {speaker['anchor']}]")
-                    block_lines.append(line_text)
+                    block_lines.append(it["text"])
                     turns_recorded.append(
                         {
                             "voice_ids": [speaker["id"]],
                             "line_count": 1,
-                            "mode": "call" if idx_line % 2 == 0 else "response",
+                            "mode": "call" if lyr_idx % 2 == 0 else "response",
                         }
                     )
+                    lyr_idx += 1
             seen_voices.update((primary_id, secondary["id"]))
             previous_active_voice = secondary["id"]
 
@@ -1165,7 +1286,8 @@ def compile_vocal_direction(
             elif anchor_strategy != "global_style_only":
                 block_lines.append(f"[Vocal: {primary['anchor']} and {secondary['anchor']} octave unison]")
                 block_lines.append("[Vocal Delivery: Tightly pitch-locked simultaneous dual-lead unison]")
-            block_lines.extend(s_lines)
+            for it in sec_items:
+                block_lines.append(it["text"])
             seen_voices.update((primary_id, secondary["id"]))
             previous_active_voice = "unison:" + primary_id + "+" + secondary["id"]
             turns_recorded.append(
@@ -1181,7 +1303,8 @@ def compile_vocal_direction(
             elif anchor_strategy != "global_style_only":
                 block_lines.append(f"[Vocal: {primary['anchor']} lead with {secondary['anchor']} harmony]")
                 block_lines.append(f"[Vocal Delivery: Primary melody upfront with tight {interval} vocal harmony]")
-            block_lines.extend(s_lines)
+            for it in sec_items:
+                block_lines.append(it["text"])
             seen_voices.update((primary_id, secondary["id"]))
             previous_active_voice = "harmony:" + primary_id + "+" + secondary["id"]
             turns_recorded.append(
@@ -1227,46 +1350,70 @@ def compile_vocal_direction(
     if len(compiled_lyrics) > MAX_LYRICS_CHARS:
         raise ValueError(f"Compiled Lyrics ({len(compiled_lyrics)} chars) exceed {MAX_LYRICS_CHARS}-character Suno limit.")
 
-    # Assemble 6-slot Producer Brief Style (compatible with Studio.submit STYLE_KEYS).
+    # Assemble 6-slot Producer Brief Style (compatible with Studio.submit STYLE_KEYS),
+    # preserving unrelated non-vocal musical/production clauses from existing_style when provided.
     ms = musical_style or {}
     if not isinstance(ms, dict):
         raise ValueError("musical_style must be a mapping of musical backing traits when provided.")
-    genre_slot = _clean_text(ms.get("genre", "Modern dynamic studio production"), 220, "musical_style.genre")
-    pulse_slot = _clean_text(ms.get("pulse", "120 BPM, 4/4, locked pocket"), 180, "musical_style.pulse")
-    players_slot = _clean_text(
-        ms.get("players", "articulate rhythm section with clear midrange space left open for vocals"),
-        260,
-        "musical_style.players",
-    )
+    if not isinstance(existing_style, str):
+        raise ValueError("existing_style must be a string.")
+    preserved_clauses = _strip_existing_vocal_clauses(existing_style)
     vocal_clause = _build_vocal_style_clause(cast_type, norm_voices, section_manifest)
-    perf_prefix = _clean_text(ms.get("performance", ""), 160, "musical_style.performance", allow_empty=True)
-    performance_slot = f"{perf_prefix}; {vocal_clause}" if perf_prefix else vocal_clause
-    arc_slot = _clean_text(
-        ms.get(
-            "arc",
-            "focused verse setup escalating into high-contrast chorus payoff and clean resolved ending",
-        ),
-        220,
-        "musical_style.arc",
-    )
-    mix_slot = _clean_text(
-        ms.get(
-            "mix",
-            "upfront intelligible vocals, balanced low end, crisp transient separation, natural room depth",
-        ),
-        220,
-        "musical_style.mix",
-    )
 
-    style_parts = {
-        "genre": genre_slot,
-        "pulse": pulse_slot,
-        "players": players_slot,
-        "performance": performance_slot,
-        "arc": arc_slot,
-        "mix": mix_slot,
-    }
-    compiled_style = "; ".join(style_parts[k] for k in ("genre", "pulse", "players", "performance", "arc", "mix"))
+    if preserved_clauses and not ms:
+        genre_slot = preserved_clauses[0][:220]
+        bpm_clause = next((c for c in preserved_clauses[1:] if re.search(r"\b(?:bpm|4/4|3/4|6/8|5/4|7/8|half[- ]?time|pulse|rhythm)\b", c, re.I)), None)
+        pulse_slot = (bpm_clause or "steady locked rhythmic pocket")[:180]
+        remaining = [c for c in preserved_clauses[1:] if c != bpm_clause]
+        players_slot = ("; ".join(remaining) if remaining else "articulate band arrangement leaving clear vocal midrange")[:260]
+        performance_slot = vocal_clause
+        arc_slot = "focused section dynamics building to chorus payoff and clean resolved ending"
+        mix_slot = "upfront intelligible vocals, balanced low end, crisp separation"
+        # Keep the creator's exact non-vocal clauses in order and append the vocal direction clause!
+        compiled_style = "; ".join([*preserved_clauses, vocal_clause])
+        style_parts = {
+            "genre": genre_slot,
+            "pulse": pulse_slot,
+            "players": players_slot,
+            "performance": performance_slot,
+            "arc": arc_slot,
+            "mix": mix_slot,
+        }
+    else:
+        genre_slot = _clean_text(ms.get("genre", "Modern dynamic studio production"), 220, "musical_style.genre")
+        pulse_slot = _clean_text(ms.get("pulse", "120 BPM, 4/4, locked pocket"), 180, "musical_style.pulse")
+        players_slot = _clean_text(
+            ms.get("players", "articulate rhythm section with clear midrange space left open for vocals"),
+            260,
+            "musical_style.players",
+        )
+        perf_prefix = _clean_text(ms.get("performance", ""), 160, "musical_style.performance", allow_empty=True)
+        performance_slot = f"{perf_prefix}; {vocal_clause}" if perf_prefix else vocal_clause
+        arc_slot = _clean_text(
+            ms.get(
+                "arc",
+                "focused verse setup escalating into high-contrast chorus payoff and clean resolved ending",
+            ),
+            220,
+            "musical_style.arc",
+        )
+        mix_slot = _clean_text(
+            ms.get(
+                "mix",
+                "upfront intelligible vocals, balanced low end, crisp transient separation, natural room depth",
+            ),
+            220,
+            "musical_style.mix",
+        )
+        style_parts = {
+            "genre": genre_slot,
+            "pulse": pulse_slot,
+            "players": players_slot,
+            "performance": performance_slot,
+            "arc": arc_slot,
+            "mix": mix_slot,
+        }
+        compiled_style = "; ".join(style_parts[k] for k in ("genre", "pulse", "players", "performance", "arc", "mix"))
     if len(compiled_style) > MAX_STYLE_CHARS:
         raise ValueError(f"Compiled Style ({len(compiled_style)} chars) exceeds {MAX_STYLE_CHARS}-character Suno limit.")
     if re.search(r"(?:^|;)\s*Arrangement plan:", compiled_style, re.I):
@@ -1339,6 +1486,11 @@ def compile_vocal_direction(
     checks = {
         "lyric_words_preserved": preservation["exact_words_preserved"] or preservation["revision_authorized"],
         "lyric_lines_preserved": preservation["exact_lines_preserved"] or preservation["revision_authorized"],
+        "non_vocal_cue_positions_preserved": (
+            preservation["exact_cue_positions_preserved"]
+            if not preservation["revision_authorized"]
+            else preservation["exact_non_vocal_cues_preserved"]
+        ),
         "separate_line_brackets": True,
         "no_parenthetical_stage_directions": len(output_hazards["parenthetical_stage_directions"]) == 0,
         "no_inline_speaker_prefixes": len(output_hazards["inline_speaker_prefixes"]) == 0,
@@ -1354,6 +1506,27 @@ def compile_vocal_direction(
         "within_cue_density_cap": not output_hazards["exceeds_cue_cap"],
     }
 
+    compiler_inputs = {
+        "title": clean_title,
+        "lyrics": lyrics,
+        "revised_lyrics": revised_lyrics,
+        "cast_type": cast_type,
+        "voices": deepcopy(raw_voices),
+        "section_assignments": deepcopy(assignments_in),
+        "musical_style": deepcopy(ms),
+        "existing_style": existing_style,
+        "exclude": exclude if isinstance(exclude, str) else "",
+        "forbidden_style_terms": list(forbidden_style_terms) if forbidden_style_terms else None,
+        "model": model,
+        "duration": duration,
+        "anchor_strategy": anchor_strategy,
+        "single_singer_multi_mode": bool(single_singer_multi_mode),
+        "allow_lyric_revision": bool(allow_lyric_revision),
+        "revision_authorization": revision_authorization if allow_lyric_revision else "",
+        "allow_anonymous_labels": bool(allow_anonymous_labels),
+        "allow_low_contrast": bool(allow_low_contrast),
+    }
+
     receipt_core = {
         "skill": SKILL_ID,
         "version": VERSION,
@@ -1363,6 +1536,7 @@ def compile_vocal_direction(
         "model": model,
         "voice_count": len(norm_voices),
         "voices": norm_voices,
+        "compiler_inputs": compiler_inputs,
         "acoustic_contrast": contrast,
         "lyric_preservation": preservation,
         "cue_diagnostics": output_hazards,
@@ -1390,61 +1564,66 @@ def compile_vocal_direction(
     }
 
 
-def verify_vocal_package(package, *, source_lyrics=None):
-    """Verify integrity, hashes, field limits, cue safety, and optional source-lyric preservation."""
+def verify_vocal_package(
+    package,
+    *,
+    source_lyrics=None,
+    allow_authorized_revision=False,
+    allow_benchmark_controls=False,
+):
+    """Re-execute the compiler from canonical inputs and compare the entire output.
+
+    Rejects tampered packages even when an untrusted caller recalculates every
+    SHA-256 digest, and rejects self-declared lyric-revision or negative-control
+    flags unless explicitly permitted by the server caller.
+    """
     try:
         if not isinstance(package, dict):
             return False
-        fields = package["fields"]
-        manifest = package["section_manifest"]
-        provider_options = package["provider_options"]
         receipt = package["validation_receipt"]
-
         if receipt.get("skill") != SKILL_ID or receipt.get("version") != VERSION:
             return False
         if receipt.get("audio_verified") is not False:
             return False
-        core = {k: v for k, v in receipt.items() if k != "receipt_sha256"}
-        if digest(core) != receipt.get("receipt_sha256"):
+
+        inputs = receipt.get("compiler_inputs")
+        if not isinstance(inputs, dict):
             return False
-        if digest(fields) != receipt.get("fields_sha256"):
-            return False
-        if digest(manifest) != receipt.get("section_manifest_sha256"):
-            return False
-        if digest(provider_options) != receipt.get("provider_options_sha256"):
+        expected_keys = {
+            "title",
+            "lyrics",
+            "revised_lyrics",
+            "cast_type",
+            "voices",
+            "section_assignments",
+            "musical_style",
+            "existing_style",
+            "exclude",
+            "forbidden_style_terms",
+            "model",
+            "duration",
+            "anchor_strategy",
+            "single_singer_multi_mode",
+            "allow_lyric_revision",
+            "revision_authorization",
+            "allow_anonymous_labels",
+            "allow_low_contrast",
+        }
+        if set(inputs) != expected_keys:
             return False
 
+        if source_lyrics is not None and inputs["lyrics"] != source_lyrics:
+            return False
+        if inputs["allow_lyric_revision"] and not allow_authorized_revision:
+            return False
         if (
-            len(fields["title"]) > MAX_TITLE_CHARS
-            or len(fields["style"]) > MAX_STYLE_CHARS
-            or len(fields["exclude"]) > MAX_EXCLUDE_CHARS
-            or len(fields["lyrics"]) > MAX_LYRICS_CHARS
-        ):
+            inputs["allow_anonymous_labels"]
+            or inputs["allow_low_contrast"]
+            or inputs["anchor_strategy"] == "anonymous_ab_control"
+        ) and not allow_benchmark_controls:
             return False
 
-        allow_anon = receipt.get("anchor_strategy") == "anonymous_ab_control"
-        hazards = inspect_lyric_hazards(fields["lyrics"], allow_anonymous_labels=allow_anon)
-        if hazards["parenthetical_stage_directions"] or hazards["inline_speaker_prefixes"] or hazards["exceeds_cue_cap"]:
-            return False
-        if not allow_anon and hazards["anonymous_brackets"]:
-            return False
-
-        _check_exclude_conflicts(fields["exclude"], receipt["voices"], receipt["cast_type"])
-
-        current_extracted = extract_performed_lyrics(fields["lyrics"])
-        pres = receipt["lyric_preservation"]
-        if current_extracted["words_sha256"] != pres["compiled_words_sha256"]:
-            return False
-        if current_extracted["lines_sha256"] != pres["compiled_lines_sha256"]:
-            return False
-
-        if source_lyrics is not None:
-            verify_lyric_preservation(
-                source_lyrics,
-                fields["lyrics"],
-                allow_lyric_revision=pres["revision_authorized"],
-                revision_authorization="verified from stored receipt" if pres["revision_authorized"] else "",
-            )
-        return True
+        recompiled = compile_vocal_direction(**deepcopy(inputs))
+        return recompiled == package
     except (KeyError, TypeError, ValueError):
         return False
