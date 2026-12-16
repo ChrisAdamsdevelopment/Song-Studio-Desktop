@@ -298,6 +298,24 @@ class Studio:
             if ph!=package_sha256:raise ValueError("approval hash mismatch")
             if not any(e["data"].get("candidate_id")==cid and e["data"].get("package_sha256")==ph for e in self._events(c,rid,"creator_selection_declared")):self.event(c,rid,"creator_selection_declared",{"candidate_id":cid,"package_sha256":ph,"authority":"local caller declaration, not authenticated identity"})
         return self.package(rid,cid)
+    def prepare_suno_handoff(self,rid,cid,package_sha256):
+        """Prepare only the exact approved and still eligible candidate, never dispatch it."""
+        with transaction(self.db) as c:
+            p,v,ph,pins,m,reviews=self._eligible(c,rid,cid)
+            if ph!=package_sha256:raise ValueError("handoff hash mismatch")
+            approvals=[e for e in self._events(c,rid,"creator_selection_declared") if e["data"].get("candidate_id")==cid and e["data"].get("package_sha256")==ph]
+            if len(approvals)!=1:raise ValueError("Explicit creator selection required for Suno handoff")
+            fields={k:p[k] for k in ("title","lyrics","style","exclude")}
+            binding={"candidate_id":cid,"package_sha256":ph,"fields_sha256":sha(fields),"selection_seq":approvals[0]["seq"],"review_hashes":{k:r["sha256"] for k,r in reviews.items()},"target":"Suno","status":"prepared_not_sent"}
+            receipts=[e["data"] for e in self._events(c,rid,"suno_handoff_prepared") if e["data"].get("candidate_id")==cid]
+            if receipts:
+                if len(receipts)!=1 or {k:v for k,v in receipts[0].items() if k!="receipt_sha256"}!=binding or receipts[0].get("receipt_sha256")!=sha(binding):
+                    raise ValueError("handoff receipt integrity")
+                receipt=receipts[0]
+            else:
+                receipt={**binding,"receipt_sha256":sha(binding)}
+                self.event(c,rid,"suno_handoff_prepared",receipt)
+            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"fields":fields,"receipt_sha256":receipt["receipt_sha256"],"status":"prepared_not_sent"}
     def feedback(self,rid,cid,package_sha256,payload,outcome=None,scope="song"):
         if scope!="song":raise ValueError("canonical learning requires existing reviewed proposal workflow")
         check_schema(payload,FEEDBACK_SCHEMA)

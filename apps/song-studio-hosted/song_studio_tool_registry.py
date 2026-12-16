@@ -5,7 +5,7 @@ from song_studio import VERSION
 from song_studio_workflow import workflow_contract
 from mcp.types import ToolAnnotations
 
-WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback"}
+WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback","prepare_suno_handoff"}
 
 def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,scope="song:studio"):
     def tool(fn):
@@ -63,6 +63,10 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
     def record_creator_selection(run_id:str,candidate_id:str,package_sha256:str,confirmation:str)->dict:
         """Only after explicit creator approval of this exact package; does not generate or publish."""
         return studio.select(run_id,candidate_id,package_sha256,confirmation)
+    @tool
+    def prepare_suno_handoff(run_id:str,candidate_id:str,package_sha256:str)->dict:
+        """Prepare the explicitly approved exact candidate for manual Suno transfer; save an idempotent receipt. No generation or external submission."""
+        return studio.prepare_suno_handoff(run_id,candidate_id,package_sha256)
     @tool
     def record_song_feedback(run_id:str,candidate_id:str,package_sha256:str,payload:dict,outcome:dict|None=None,scope:str="song")->dict:
         """Record attributed creator feedback and reported outcome; no canonical promotion."""
