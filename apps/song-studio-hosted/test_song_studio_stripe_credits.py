@@ -99,7 +99,7 @@ class StripeContractTests(unittest.TestCase):
         self.assertEqual(a["grant_id"],b["grant_id"]);self.assertEqual(len(self.l.rows),1)
     def test_monthly_zero_proration_stale_and_wrong_payment(self):
         e=monthly_evidence(self.p);ev=event("invoice.paid",e["invoice"]["id"])
-        for mutate in (lambda x:x["invoice"].update(amount_paid=0),lambda x:x["subscription"].update(status="trialing"),lambda x:x["invoice"]["lines"]["data"][0]["parent"]["subscription_item_details"].update(proration=True),lambda x:x["invoice"]["lines"]["data"][0]["period"].update(end=NOW-1),lambda x:x["invoice_payment"]["payment"].update(payment_intent="pi_wrong"),lambda x:x["invoice"].update(payments={"has_more":True,"data":[]}),lambda x:x["invoice"]["lines"]["data"][0]["pricing"]["price_details"].update(price="price_wrong")):
+        for mutate in (lambda x:x["invoice"].update(amount_paid=0),lambda x:x["subscription"].update(status="trialing"),lambda x:x["subscription"].update(trial_end=NOW+3600),lambda x:x["invoice"]["lines"]["data"][0]["parent"]["subscription_item_details"].update(proration=True),lambda x:x["invoice"]["lines"]["data"][0]["period"].update(end=NOW-1),lambda x:x["invoice_payment"]["payment"].update(payment_intent="pi_wrong"),lambda x:x["invoice"].update(payments={"has_more":True,"data":[]}),lambda x:x["invoice"]["lines"]["data"][0]["pricing"]["price_details"].update(price="price_wrong")):
             bad=copy.deepcopy(e);mutate(bad)
             with self.assertRaises(PaymentReview):invoke(bad,ev,self.l)
         self.assertFalse(self.l.rows)

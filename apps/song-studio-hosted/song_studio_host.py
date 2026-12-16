@@ -124,7 +124,7 @@ async def body_json(request):
         if len(data)>MAX_BYTES:raise ValueError("workspace exceeds import limit")
     return json.loads(data)
 
-def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None):
+def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None,customer_billing=None):
     if settings is None:
         try:settings=Settings.from_env()
         except ValueError:
@@ -293,7 +293,7 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
             async for chunk in request.stream():
                 if chunk:return secure_headers(JSONResponse({"error":"invalid registration request"},status_code=400))
             account=await run_in_threadpool(customer_accounts.register,principal)
-            return secure_headers(JSONResponse({"session":"authenticated","created":account.created,"billing_enabled":False}))
+            return secure_headers(JSONResponse({"session":"authenticated","created":account.created,"billing_enabled":customer_billing is not None}))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except Exception:return secure_headers(JSONResponse({"error":"account unavailable"},status_code=503))
     @server.custom_route("/api/account",methods=["GET"])
@@ -397,7 +397,18 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
             return secure_headers(JSONResponse(b,headers={"Content-Disposition":"attachment; filename=songwriterengine-backup.json"}))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except ValueError:return secure_headers(JSONResponse({"error":"workspace unavailable"},status_code=409))
+    if customer_billing is None and os.getenv("SWE_BILLING_MODE")=="sandbox":
+        if customer_auth is None:raise ValueError("Sandbox billing requires customer authentication")
+        from song_studio_billing_service import sandbox_from_env
+        customer_billing=sandbox_from_env(s)
+    if customer_billing is not None:
+        if customer_auth is None or customer_billing.store.owner_hash!=s.owner or customer_billing.store.dsn==s.dsn:
+            raise ValueError("Billing requires separate customer authentication and storage")
+        customer_billing.initialize()
     app=server.streamable_http_app()
+    if customer_billing is not None:
+        from song_studio_billing_http import billing_routes
+        app.router.routes.extend(billing_routes(customer_billing,customer_verifier,secure_headers))
     matches=[i for i,r in enumerate(app.router.routes) if isinstance(r,Route) and r.path=="/mcp"]
     if len(matches)!=1:raise RuntimeError("MCP route not found")
     i=matches[0];r=app.router.routes[i]

@@ -13,6 +13,9 @@ KINDS=("trial","monthly","purchased")
 KEY=re.compile(r"^[A-Za-z0-9_.:-]{1,180}$")
 MAX_UNITS=100000
 SCHEMA=(
+"""CREATE TABLE IF NOT EXISTS swe_credit_account_hold(
+account_id text PRIMARY KEY REFERENCES song_studio_customer_account(account_id),
+reason text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())""",
 """CREATE TABLE IF NOT EXISTS swe_credit_grant(
 grant_id text PRIMARY KEY, account_id text NOT NULL REFERENCES song_studio_customer_account(account_id),
 kind text NOT NULL CHECK(kind IN ('trial','monthly','purchased')),
@@ -94,7 +97,7 @@ class CreditLedger:
                 return False
             if kind=="trial" and c.execute("SELECT 1 FROM swe_credit_grant WHERE account_id=%s AND kind='trial'",(a,)).fetchone():
                 raise ValueError("Trial credits already granted")
-            if expires_at is not None and not c.execute("SELECT to_timestamp(%s)>now()",(expires_at,)).fetchone()[0]:
+            if expires_at is not None and not c.execute("SELECT to_timestamp(%s)>statement_timestamp()",(expires_at,)).fetchone()[0]:
                 raise ValueError("Credit grant expired")
             row=c.execute("INSERT INTO swe_credit_grant(grant_id,account_id,kind,units,expires_at) VALUES(%s,%s,%s,%s,to_timestamp(%s)) ON CONFLICT(grant_id) DO NOTHING RETURNING grant_id",(grant_id,a,kind,quantity,expires_at)).fetchone()
             if row is None:raise ValueError("Grant identity conflict")
@@ -107,7 +110,7 @@ class CreditLedger:
             LEFT JOIN swe_credit_resolution r USING(account_id,operation_id)
             WHERE al.grant_id=g.grant_id AND coalesce(r.outcome,'reserved')<>'released'),0) AS remaining
             FROM swe_credit_grant g LEFT JOIN swe_credit_reversal rev ON rev.grant_id=g.grant_id
-            WHERE g.account_id=%s AND rev.grant_id IS NULL AND (g.expires_at IS NULL OR g.expires_at>now())
+            WHERE g.account_id=%s AND rev.grant_id IS NULL AND (g.expires_at IS NULL OR g.expires_at>statement_timestamp())
             ORDER BY g.expires_at ASC NULLS LAST,g.created_at,g.grant_id""",(a,)).fetchall()
 
     def balance(self,p):
@@ -131,6 +134,7 @@ class CreditLedger:
             if old:
                 if old[:2]!=(request_hash,quantity):raise ValueError("Operation identity conflict")
                 return Reservation(operation_id,quantity,old[2],False)
+            if c.execute("SELECT 1 FROM swe_credit_account_hold WHERE account_id=%s",(a,)).fetchone():raise PermissionError("Account payment review required")
             available=self._available(c,a)
             if any(n<0 for _,_,n in available):raise RuntimeError("Ledger integrity error")
             if sum(n for _,_,n in available)<quantity:raise ValueError("Insufficient credits")
@@ -158,6 +162,11 @@ class CreditLedger:
                 return False
             c.execute("INSERT INTO swe_credit_resolution(account_id,operation_id,outcome,evidence_id) VALUES(%s,%s,%s,%s)",(a,operation_id,outcome,evidence_id))
             return True
+
+    def hold_account(self,p,reason):
+        key(reason)
+        with self._transaction(p) as (c,a):
+            c.execute("INSERT INTO swe_credit_account_hold(account_id,reason) VALUES(%s,%s) ON CONFLICT(account_id) DO NOTHING",(a,reason))
 
     def reverse_unused_grant(self,p,grant_id,evidence_id):
         """Full unused-grant refund only. Spent or held grants need manual

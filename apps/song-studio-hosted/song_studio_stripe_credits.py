@@ -125,6 +125,8 @@ def monthly_grant(event,p,account,cfg,monthly_credits,invoice,subscription,invoi
     require(line.get("pricing",{}).get("type")=="price_details" and line["pricing"].get("price_details",{}).get("price")==cfg.price_id,"Wrong monthly price")
     start,end=line["period"]["start"],line["period"]["end"]
     require(type(start) is int and type(end) is int and start<=now<end and 27*86400<=end-start<=32*86400 and item.get("current_period_start")==start and item.get("current_period_end")==end,"Stale or unexpected billing period")
+    trial_end=subscription.get("trial_end")
+    require(trial_end is None or (type(trial_end) is int and trial_end<=start),"Paid period overlaps trial")
     payid=object_check(invoice_payment,"invoice_payment","inpay_",test_mode)
     require(invoice_payment.get("invoice")==iid and invoice_payment.get("currency")=="usd" and invoice_payment.get("status")=="paid" and strict_int(invoice_payment.get("amount_paid"),PRICE_CENTS) and strict_int(invoice_payment.get("amount_requested"),PRICE_CENTS),"Invoice payment mismatch")
     require(one_item(invoice.get("payments")).get("id")==payid,"Invoice payment collection mismatch")
