@@ -9,6 +9,8 @@ import copy_comparison as compare
 class CopyExecution(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from historical_copy_fixture import install
+        install(cls,c)
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.folder = c.Path(temp.name)/'case'

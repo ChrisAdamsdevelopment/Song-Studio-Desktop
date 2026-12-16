@@ -133,12 +133,47 @@ class Studio:
         m=make_manifest(brief,mode,source,protected if protected is not None else [],ratio,tolerance,forbidden if forbidden is not None else [],editable_lines,compression_metric,revision_mode)
         pins=self.pin_loader()
         if not pins:raise ValueError("knowledge unavailable")
-        rid=uuid.uuid4().hex
         with transaction(self.db) as c:
-            c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",(rid,canonical(m),sha(m),canonical(pins),sha(pins),now()))
-            self.event(c,rid,"intent_created",{"manifest_hash":sha(m),"pins_hash":sha(pins)})
+            rid=self._insert_run(c,m,pins)
             background=self._background(c,rid,m,{},"intent")
         return {"background_methods":background,"run_id":rid,"workflow":VERSION,"manifest":m,"manifest_sha256":sha(m),"knowledge":pins,"required_stages":required_stages(mode),"required_reviews":required_reviews(mode),"next":"Record applicable creative stages in dependency order."}
+    def _insert_run(self,c,m,pins):
+        rid=uuid.uuid4().hex
+        c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",(rid,canonical(m),sha(m),canonical(pins),sha(pins),now()))
+        self.event(c,rid,"intent_created",{"manifest_hash":sha(m),"pins_hash":sha(pins)})
+        return rid
+    def create_song(self,request_id,title,brief):
+        """Atomically create one initialized draft per immutable request in this workspace.
+        Replays return the existing run, never overwrite its working revision.
+        Receipts use the existing event table, so export/restore retains them.
+        """
+        if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id):
+            raise ValueError("invalid creation request")
+        title=bounded(title,200,"title").strip()
+        brief=bounded(brief,8000,"brief").strip()
+        m=make_manifest(brief,"compose","",[],None,.03,[])
+        fingerprint=sha({"version":1,"title":title,"brief":brief})
+        with transaction(self.db) as c:
+            matches=[]
+            for row in c.execute("SELECT run_id,data FROM events WHERE kind=?",("song_creation_receipt",)):
+                receipt=json.loads(row["data"])
+                if receipt.get("request_id")==request_id:
+                    matches.append((row["run_id"],receipt))
+            if matches:
+                if len(matches)!=1 or matches[0][1]!={"request_id":request_id,"request_sha256":fingerprint}:
+                    raise ValueError("creation request conflict")
+                rid=matches[0][0]
+                manifest,_,_=self._load(c,rid,False)
+                if self._working_copy(c,rid,manifest)["revision"]<1:
+                    raise ValueError("creation receipt has no initialized draft")
+                return {"run_id":rid,"replayed":True}
+            pins=self.pin_loader()
+            if not pins:raise ValueError("knowledge unavailable")
+            rid=self._insert_run(c,m,pins)
+            self._background(c,rid,m,{},"intent")
+            self.event(c,rid,"working_copy_saved",{"revision":1,"title":title,"lyrics":"","style":"","exclude":"","reference_notes":"","updated_at":now(),"source_candidate_id":None})
+            self.event(c,rid,"song_creation_receipt",{"request_id":request_id,"request_sha256":fingerprint})
+        return {"run_id":rid,"replayed":False}
     def _load(self,c,rid,current=True):
         r=c.execute("SELECT * FROM runs WHERE id=?",(rid,)).fetchone()
         if r is None:raise ValueError("unknown run")

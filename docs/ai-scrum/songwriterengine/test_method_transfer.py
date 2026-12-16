@@ -7,6 +7,16 @@ from local_critique import prompt,MODEL
 from songwriter_readiness import evaluate_method
 
 class Transfer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import method_transfer as method
+        import copy_execution as original
+        from historical_copy_fixture import install
+        global JS
+        before=JS
+        JS=install(cls,method,original)
+        cls.addClassCleanup(lambda:globals().__setitem__("JS",before))
+
     def make(self,text='Add an idea and choose a starting view.'):
         trace=[]
         for v in ['Blank fields on creation','First-time writer','Unclear next view',

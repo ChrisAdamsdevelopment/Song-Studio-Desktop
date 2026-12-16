@@ -89,7 +89,47 @@ async function songs(epoch,testOnly=false){
  for(const r of matches){if(!validRun(r.run_id))continue;const c=link("","#song/"+r.run_id,"card song-card");add(c,el("span","♫","art-slot art-song"),el("h2",r.title||"Untitled song"),el("p",r.has_lyrics&&r.has_style?"Lyrics & sound":r.has_lyrics?"Lyrics":r.has_style?"Sound":"New song","excerpt"));const chips=el("div","","chip-row");add(chips,chip(r.has_lyrics?"Lyrics":"Add lyrics",r.has_lyrics),chip(r.has_style?"Style":"Add style",r.has_style));add(c,chips,el("span",dateLabel(r.updated_at||r.created),"meta"));grid.append(c)}}
  input.addEventListener("input",render);render()
 }
-function newSong(){if(!token)return signedOut();pageHero("New song","Start with a lyric, a sound, or an idea.",returnLink(),"new");const p=panel("Song details"),form=el("form"),[tb,title]=field("Song title","",{placeholder:"Untitled song",max:200}),[ib,idea]=field("What's the idea?","",{rows:4,placeholder:"A story, emotion, sound, or anything you want to explore.",max:8000}),[mb,mode]=selectField("Where do you want to begin?",[["lyrics","Lyrics"],["style","Style"],["","Overview"]],"lyrics");add(form,tb,ib,mb);const b=el("button","Create song","primary");b.type="submit";form.append(b);form.addEventListener("submit",safe(async()=>{b.disabled=true;try{const name=title.value.trim()||"Untitled song";const r=await call("start_song",{brief:idea.value.trim()||name,mode:"compose"});const w=await call("save_song_working_copy",{run_id:r.run_id,expected_revision:0,title:name,lyrics:"",style:"",exclude:"",reference_notes:""});dirty=false;project=w;run=null;go("#song/"+r.run_id+(mode.value?"/"+mode.value:""))}finally{b.disabled=false}}));p.append(form);$("page").append(p)}
+const CREATE_PENDING="studio-pending-create-v1";
+function pendingCreation(){
+ const raw=sessionStorage.getItem(CREATE_PENDING);
+ if(!raw)return null;
+ const p=JSON.parse(raw);
+ if(!p||!validRun(p.request_id)||typeof p.title!=="string"||typeof p.brief!=="string"||!["","lyrics","style"].includes(p.view))throw Error("Song creation could not be recovered. Please contact support.");
+ return p
+}
+function newSong(){
+ if(!token)return signedOut();
+ pageHero("New song","Start with a lyric, a sound, or an idea.",returnLink(),"new");
+ const pending=pendingCreation(),epoch=viewEpoch;
+ const p=panel("Song details"),form=el("form"),[tb,title]=field("Song title",pending?.title||"",{placeholder:"Untitled song",max:200}),[ib,idea]=field("What's the idea?",pending?.brief||"",{rows:4,placeholder:"A story, emotion, sound, or anything you want to explore.",max:8000}),[mb,mode]=selectField("Where do you want to begin?",[["lyrics","Lyrics"],["style","Style"],["","Overview"]],pending?.view??"lyrics");
+ add(form,tb,ib,mb);const b=el("button","Create song","primary");b.type="submit";form.append(b);
+ let busy=false;
+ function lockFields(){title.disabled=idea.disabled=mode.disabled=true}
+ if(pending){lockFields();notice("Retry to recover your song.")}
+ form.addEventListener("submit",safe(async()=>{
+  if(busy)return;busy=true;b.disabled=true;
+  try{
+   let draft=pendingCreation();
+   if(!draft){
+    const name=title.value.trim()||"Untitled song";
+    draft={request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join(""),title:name,brief:idea.value.trim()||name,view:mode.value};
+    // Persist the exact request before sending. If storage fails, nothing is sent.
+    sessionStorage.setItem(CREATE_PENDING,JSON.stringify(draft));
+   }
+   lockFields();
+   const {request_id,title:requestedTitle,brief}=draft;
+   const response=await request("/api/songs/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id,title:requestedTitle,brief})});
+   const result=await response.json();
+   if(!validRun(result.run_id))throw Error("Song creation could not be confirmed.");
+   if(pendingCreation()?.request_id===draft.request_id)sessionStorage.removeItem(CREATE_PENDING);
+   if(epoch===viewEpoch&&location.hash==="#new"){
+    dirty=false;project=null;run=null;go("#song/"+result.run_id+(draft.view?"/"+draft.view:""))
+   }
+  }catch(err){if(epoch===viewEpoch)notice("Song creation could not be confirmed. Retry to recover the same song.",true)}
+  finally{busy=false;b.disabled=false}
+ }));
+ p.append(form);$("page").append(p)
+}
 function markDirty(){dirty=true;const s=$("save-state");if(s){s.textContent="Unsaved changes";s.className="save-state unsaved"}}
 function setField(k,v){project[k]=v;markDirty()}
 async function save(){if(!run||!project||saving)return;saving=true;try{const target=project,id=run.run_id,originalTitle=project.title;const fields={title:target.title.trim()||"Untitled song",lyrics:target.lyrics,style:target.style,exclude:target.exclude,reference_notes:target.reference_notes,source_candidate_id:target.source_candidate_id||null};const r=await call("save_song_working_copy",{run_id:id,expected_revision:target.revision,...fields});if(run?.run_id===id&&project===target){const changed=Object.keys(fields).some(k=>k!=="source_candidate_id"&&(target[k]||"")!==(k==="title"?originalTitle:fields[k]||""));if(changed){project.revision=r.revision;project.updated_at=r.updated_at}else{project=r;dirty=false}const s=$("save-state");if(s){s.textContent=dirty?"Unsaved changes":"Saved";s.className="save-state "+(dirty?"unsaved":"saved")}notice(dirty?"Saved. New edits still need saving.":"Song saved.")}}finally{saving=false}}
@@ -284,6 +324,6 @@ async function route(){
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
 window.addEventListener("hashchange",()=>safe(route)());
 window.addEventListener("focus",()=>{if(token&&!dirty&&!loading&&!saving&&!$("modal").open&&location.hash===previousHash&&songPath(location.hash)?.tab==="versions")safe(route)()});
-$("login").addEventListener("click",safe(login));$("logout").addEventListener("click",()=>{if(dirty&&!confirm("Sign out without saving?"))return;dirty=false;token=undefined;location.replace("/")});
+$("login").addEventListener("click",safe(login));$("logout").addEventListener("click",()=>{if(dirty&&!confirm("Sign out without saving?"))return;dirty=false;sessionStorage.removeItem(CREATE_PENDING);token=undefined;location.replace("/")});
 async function start(){const r=await fetch("/api/config",{cache:"no-store"});if(!r.ok)throw Error("Studio setup is unavailable.");config=await r.json();await callback();$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";if(token){await rpc("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"songwriterengine-browser",version:"2"}});tools=(await rpc("tools/list")).tools}await route()}
 safe(start)();

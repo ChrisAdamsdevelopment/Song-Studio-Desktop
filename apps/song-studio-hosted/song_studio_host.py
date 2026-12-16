@@ -242,6 +242,21 @@ def create_app(settings=None,workspace=None,verifier=None):
             await run_in_threadpool(verify_request,request)
             return secure_headers(JSONResponse({"session":"authenticated","account_label":"Creator account","membership_label":"Complimentary access","billing_enabled":False}))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+    @server.custom_route("/api/songs/create",methods=["POST"])
+    async def create_song(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>65536:raise ValueError("creation request too large")
+            b=json.loads(raw)
+            if not isinstance(b,dict) or set(b)!={"request_id","title","brief"}:
+                raise ValueError("invalid creation request")
+            result=await run_in_threadpool(ws.call,"create_song",b["request_id"],b["title"],b["brief"])
+            return secure_headers(JSONResponse(result))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"invalid or conflicting song creation request"},status_code=400))
     @server.custom_route("/api/lyric-analysis",methods=["POST"])
     async def lyric_analysis(request):
         try:
