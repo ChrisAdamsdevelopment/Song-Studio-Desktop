@@ -4,8 +4,13 @@ from functools import wraps
 from song_studio import VERSION
 from song_studio_workflow import workflow_contract
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel
+from typing import Any
 
-WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback","prepare_suno_handoff"}
+class BreakdownResult(BaseModel):
+    result:dict[str,Any]
+
+WRITE={"start_song","record_song_stage","submit_song_candidate","record_song_review","record_creator_selection","record_song_feedback","prepare_suno_handoff","submit_instrumental_breakdown","refresh_song_methods"}
 
 def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,scope="song:studio"):
     def tool(fn):
@@ -28,12 +33,16 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         """Get current schemas, applicable stages, modes and review topics."""
         return workflow_contract()
     @tool
-    def build_instrumental_breakdown(duration:int=30,profile:str="deathcore",bpm:int=160)->dict:
+    def build_instrumental_breakdown(duration:int=30,profile:str="deathcore",bpm:int=160)->BreakdownResult:
         """Build and validate a short instrumental metal breakdown package. No song mutation, audio generation or provider call. Duration is a musical plan, not audio verification."""
         from song_studio_breakdown import build_breakdown,verify_breakdown
         result=build_breakdown(duration,profile,bpm)
         if not verify_breakdown(result):raise RuntimeError("Breakdown package validation failed")
-        return result
+        return BreakdownResult(result=result)
+    @tool
+    def submit_instrumental_breakdown(run_id:str,title:str,duration:int=30,profile:str="deathcore",bpm:int=160,model:str="v6.1")->BreakdownResult:
+        """Compile and persist an exact breakdown candidate in a planned instrumental-mode run. Review and explicit selection are still required. No provider dispatch."""
+        return BreakdownResult(result=studio.submit_breakdown(run_id,title,duration,profile,bpm,model))
     @tool
     def start_song(brief:str,mode:str="compose",source:str="",protected:list[str]|None=None,ratio:float|None=None,tolerance:float=.03,forbidden:list[str]|None=None,editable_lines:list[int]|None=None,compression_metric:str="words",revision_mode:str|None=None)->dict:
         """Create song intent and automatically retrieve applicable music methods. Use returned background_methods internally, never ask creator to choose research."""
@@ -66,6 +75,10 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
     def resume_song(run_id:str)->dict:
         """Recover one private song and relevant background methods. Use methods internally; show the creator only song work."""
         return studio.get_run(run_id)
+    @tool
+    def refresh_song_methods(run_id:str,expected_knowledge_sha256:str,confirmation:str)->BreakdownResult:
+        """Adopt current music methods in the same song after explicit authorization. Preserve history, replan and review new candidate; does not change lyrics."""
+        return BreakdownResult(result=studio.refresh_knowledge(run_id,expected_knowledge_sha256,confirmation))
     @tool
     def record_creator_selection(run_id:str,candidate_id:str,package_sha256:str,confirmation:str)->dict:
         """Only after explicit creator approval of this exact package; does not generate or publish."""

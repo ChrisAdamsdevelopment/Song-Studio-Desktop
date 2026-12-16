@@ -48,8 +48,8 @@ def check_schema(value, schema, path="payload"):
     else:raise ValueError("unknown schema type")
 
 
-def required_stages(mode):return tuple(s for s in STAGES if mode!="style" or s!="concept")
-def required_reviews(mode):return ("originality","cross_field") if mode=="style" else tuple(TOPICS)
+def required_stages(mode):return tuple(s for s in STAGES if mode not in ("style","instrumental") or s!="concept")
+def required_reviews(mode):return ("originality","cross_field") if mode in ("style","instrumental") else tuple(TOPICS)
 
 
 def workflow_contract():
@@ -60,6 +60,7 @@ def workflow_contract():
         "review_recommendations":["retain","revise"],"feedback_schema":FEEDBACK_SCHEMA,"outcome_schema":OUTCOME_SCHEMA,
         "revision_modes":REVISION_MODES,"compression_metrics":["words","lines"],
         "style_only":{"stages":required_stages("style"),"reviews":required_reviews("style"),"concept":"not_applicable: no lyrics are requested"},
+        "instrumental":{"stages":required_stages("instrumental"),"reviews":required_reviews("instrumental"),"concept":"not_applicable: instrumental production cues, no sung words"},
         "branch_rule":"Provide materially different branches or one branch with a concrete reason. Variants are optional; no forced rewrite of a focused edit.",
         "stage_status_semantics":"recorded means schema-checked attributed creative evidence, not proof of artistic truth. Required artifacts and exact review anchors are checked by code. All judgments remain attributed.",
         "role_policy":{"writer":"current conversation assistant, model recorded if known","critic":"separate reviewer/context when available; self-review disclosed","model_selection":"No provider is selected by reputation or inventory alone. External provider routing remains unavailable until role benchmarks and per-call authorization.","independence":"caller-declared only, never runtime-verified"},

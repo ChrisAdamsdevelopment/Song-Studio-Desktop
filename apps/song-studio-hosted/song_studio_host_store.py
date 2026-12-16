@@ -19,7 +19,7 @@ TABLES={
 DOCS=("AGENTS.md","README.md","ARCHITECTURE.md","RESEARCH_METHOD.md","CURRENT_HANDOFF.md")
 JOURNAL_SUFFIXES=frozenset((".md",".json",".jsonl",".txt",".py"))
 READS=frozenset(("get_run","compare","package","critique_context"))
-WRITES=frozenset(("start","create_song","record_stage","submit","record_review","select","feedback","save_working_copy","set_history_archived","prepare_suno_handoff"))
+WRITES=frozenset(("start","create_song","record_stage","submit","record_review","select","feedback","save_working_copy","set_history_archived","prepare_suno_handoff","submit_breakdown","refresh_knowledge"))
 
 def bounded_bundle(data):
     if not isinstance(data,dict):raise ValueError("invalid workspace format")

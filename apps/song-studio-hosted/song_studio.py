@@ -71,11 +71,11 @@ def knowledge_pins(root=ROOT):
         out.append({"id":rid,"revision":r["revision"],"sha256":sha(r),"guidance":g})
     return out
 def make_manifest(brief,mode,source,protected,ratio,tolerance,forbidden,editable_lines=None,compression_metric="words",revision_mode=None):
-    if mode not in ("compose","revise","compress","style"):raise ValueError("invalid mode")
+    if mode not in ("compose","revise","compress","style","instrumental"):raise ValueError("invalid mode")
     bounded(brief,8000,"brief");bounded(source,50000,"source",mode in ("revise","compress"))
     protected=string_list(protected,100,"protected lines");forbidden=string_list(forbidden,100,"forbidden terms")
     if len(set(protected))!=len(protected) or any(x not in source.splitlines() for x in protected):raise ValueError("protected lines must be distinct exact source lines")
-    if mode in ("compose","style") and (source or protected or editable_lines is not None):raise ValueError("source/scope only for revision")
+    if mode in ("compose","style","instrumental") and (source or protected or editable_lines is not None):raise ValueError("source/scope only for revision")
     if compression_metric not in ("words","lines"):raise ValueError("unsupported compression metric; audio duration not measured")
     if editable_lines is not None:
         if not isinstance(editable_lines,list) or not editable_lines or any(type(i) is not int or not 1<=i<=len(source.splitlines()) for i in editable_lines) or len(set(editable_lines))!=len(editable_lines):raise ValueError("invalid editable lines")
@@ -91,7 +91,11 @@ def validate(m,p):
     checks=[]
     def check(id,ok,observed,expected):checks.append({"id":id,"passed":bool(ok),"observed":observed,"expected":expected})
     count=words(lyrics);base=words(m["source"])
-    check("nonempty_lyrics",lyrics=="" if m["mode"]=="style" else count>0,count,"zero for style-only; otherwise >0")
+    if m["mode"]=="instrumental":
+        cues=[line.strip() for line in lyrics.splitlines() if line.strip()]
+        check("instrumental_cues",count==0 and all(re.fullmatch(r"\[[^\[\]\r\n]+\]",line) for line in cues),count,"only standalone bracketed production cues; no sung words")
+    else:
+        check("nonempty_lyrics",lyrics=="" if m["mode"]=="style" else count>0,count,"zero for style-only; otherwise >0")
     check("style_length",0<len(style)<=1000,len(style),"1-1000 characters (local policy)")
     check("standalone_style",not re.search(r"\b(same as above|as discussed|previous version|prior chat|see above)\b",normalized(style)),style,"self-contained description")
     old=[x for x in m["source"].splitlines() if x in m["protected"]];new=[x for x in lyrics.splitlines() if x in m["protected"]]
@@ -132,14 +136,15 @@ class Studio:
         if work.get("arrangement_note"):work_context.append(work["arrangement_note"])
         context={"manifest":sha(m),"stages":{k:v["sha256"] for k,v in active.items()},"working_revision":work["revision"],"working_context":sha(work_context)}
         # No private lyric text sent to a provider; this is local server retrieval only.
-        query=" ".join([m["brief"]]+work_context+[canonical(v["payload"]) for v in active.values()])
+        query=" ".join([m["brief"]]+(["instrumental only"] if m["mode"]=="instrumental" else [])+work_context+[canonical(v["payload"]) for v in active.values()])
         packet=self.background_loader(query,stage)
         if not packet["records"]:raise ValueError("background music methods unavailable")
         return {**packet,"run_id":rid,"context":context,"receipt_sha256":sha({"run_id":rid,"context":context,"packet":packet})}
     def _background_receipt(self,c,rid,m,active):
         packet=self._background(c,rid,m,active,"pre_draft")
         receipts=self._events(c,rid,"background_retrieved")
-        if not packet or not receipts or receipts[-1]["data"]!=packet:
+        refresh=self._events(c,rid,"knowledge_refreshed")
+        if not packet or not receipts or (refresh and receipts[-1]["seq"]<=refresh[-1]["seq"]) or receipts[-1]["data"]!=packet:
             raise ValueError("Refresh the song plan to retrieve current music methods before submitting")
         return packet
     def start(self,brief,mode="compose",source="",protected=None,ratio=None,tolerance=.03,forbidden=None,editable_lines=None,compression_metric="words",revision_mode=None):
@@ -194,6 +199,22 @@ class Studio:
         if sha(m)!=r["manifest_hash"] or sha(pins)!=r["pins_hash"]:raise ValueError("stored manifest integrity")
         if current and (m.get("workflow")!=VERSION or sha(self.pin_loader())!=r["pins_hash"]):raise ValueError("workflow/knowledge revision changed; history retained; start new run")
         return m,pins,r["manifest_hash"]
+    def refresh_knowledge(self,rid,expected_sha256,confirmation):
+        """Explicitly adopt current methods in the same song; preserve all historical artifacts."""
+        if confirmation!="Refresh methods, preserve history":raise ValueError("explicit refresh confirmation required")
+        with transaction(self.db) as c:
+            m,old,_=self._load(c,rid,False)
+            if m.get("workflow")!=VERSION:raise ValueError("workflow migration required")
+            if sha(old)!=expected_sha256:raise ValueError("knowledge changed elsewhere; reopen song")
+            fresh=self.pin_loader()
+            if not fresh:raise ValueError("current knowledge unavailable")
+            if sha(fresh)==sha(old):return {"run_id":rid,"status":"already_current","knowledge_sha256":sha(old)}
+            # The immutable event keeps the previous full pin set, not merely its digest.
+            receipt={"prior_pins":old,"prior_sha256":sha(old),"new_pins":fresh,"new_sha256":sha(fresh)}
+            receipt["receipt_sha256"]=sha(receipt)
+            self.event(c,rid,"knowledge_refreshed",receipt)
+            c.execute("UPDATE runs SET pins=?,pins_hash=? WHERE id=?",(canonical(fresh),sha(fresh),rid))
+        return {"run_id":rid,"status":"refreshed","knowledge_sha256":sha(fresh),"next":"Record the plan again, submit and review a new candidate. Historical versions are retained."}
     def _stages(self,c,rid,m):
         order=required_stages(m["mode"]);active={}
         for e in self._events(c,rid,"creative_stage"):
@@ -226,7 +247,7 @@ class Studio:
         p=json.loads(r["package"])
         if sha(p)!=r["package_hash"]:raise ValueError("candidate integrity")
         return p,json.loads(r["validation"]),r["package_hash"]
-    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown"):
+    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown",breakdown=None):
         bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(exclude,2000,"exclude",False);bounded(model,200,"model")
         if writer not in ("declared_external","synthetic_fixture"):raise ValueError("invalid writer provenance")
         if not isinstance(style_parts,dict) or set(style_parts)!=set(STYLE_KEYS):raise ValueError("six style fields required")
@@ -235,9 +256,18 @@ class Studio:
             m,pins,mh=self._load(c,rid);active=self._stages(c,rid,m);order=required_stages(m["mode"])
             if any(k not in active for k in order):raise ValueError("creative planning incomplete")
             if m["mode"]=="style" and lyrics:raise ValueError("style-only must not invent lyrics")
+            if breakdown is not None:
+                from song_studio_breakdown import verify_breakdown
+                if m["mode"]!="instrumental" or not verify_breakdown(breakdown):raise ValueError("invalid compiled breakdown or song mode")
+                pkg=breakdown["package"]
+                if lyrics!=pkg["lyrics"] or exclude!=pkg["exclude"]:raise ValueError("compiled breakdown fields changed")
+                style=pkg["style"]
             branches=[x["name"] for x in active["plan"]["payload"]["branches"]]
             if branch is not None and branch not in branches:raise ValueError("unknown branch")
             p={"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"style_parts":style_parts,"writer":writer,"model":model,"manifest_sha256":mh,"workflow":VERSION,"stage_refs":{k:active[k]["sha256"] for k in order},"branch":branch or branches[0],"parent_candidate_id":parent_candidate_id,"revision_note":revision_note}
+            if breakdown is not None:
+                p["breakdown_execution"]=breakdown
+                p["arrangement_note"]=breakdown["package"]["arrangement_note"]
             if parent_candidate_id is not None:
                 bounded(revision_note,8000,"revision note")
                 parent,_,_=self._raw_candidate(c,rid,parent_candidate_id)
@@ -250,8 +280,19 @@ class Studio:
             c.execute("INSERT INTO candidates VALUES(?,?,?,?,?,?)",(cid,rid,canonical(p),ph,canonical(v),now()))
             self.event(c,rid,"candidate_checked",{"candidate_id":cid,"package_sha256":ph,"pass":v["pass"],"writer":writer})
         return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"validation":v,"draft":p,"package":None}
+    def submit_breakdown(self,rid,title,duration=30,profile="deathcore",bpm=160,model="v6.1"):
+        from song_studio_breakdown import build_breakdown,PROFILES
+        if model not in ("v6.1","v6.1-wild","v6","v6-wild"):raise ValueError("unsupported model")
+        result=build_breakdown(duration,profile,bpm)
+        pkg=result["package"];profile_data=PROFILES[profile]
+        style_parts={"genre":profile_data["genre"],"pulse":f"{bpm} BPM, 4/4, half-time feel","players":profile_data["players"],"performance":profile_data["performance"],"arc":"Immediate heavy riff; variation; final synchronized hit and short decay","mix":profile_data["mix"]}
+        return self.submit(rid,title,pkg["lyrics"],style_parts,pkg["exclude"],model=model,breakdown=result)
     def _candidate(self,c,rid,cid):
         m,pins,mh=self._load(c,rid);p,stored,ph=self._raw_candidate(c,rid,cid)
+        refresh=self._events(c,rid,"knowledge_refreshed")
+        if refresh:
+            created=[e for e in self._events(c,rid,"candidate_checked") if e["data"].get("candidate_id")==cid]
+            if len(created)!=1 or created[0]["seq"]<=refresh[-1]["seq"]:raise ValueError("historical candidate; review a new revision with current methods")
         active=self._stages(c,rid,m);order=required_stages(m["mode"])
         if p.get("manifest_sha256")!=mh or any(k not in active for k in order) or p.get("stage_refs")!={k:active[k]["sha256"] for k in order}:raise ValueError("candidate context stale")
         if p.get("background_receipt") is not None:
@@ -322,6 +363,15 @@ class Studio:
                 raise ValueError("Remove planner metadata and review the revised Style before handoff")
             fields={k:p[k] for k in ("title","lyrics","style","exclude")}
             binding={"candidate_id":cid,"package_sha256":ph,"fields_sha256":sha(fields),"selection_seq":approvals[0]["seq"],"review_hashes":{k:r["sha256"] for k,r in reviews.items()},"target":"Suno","status":"prepared_not_sent"}
+            provider_options=None
+            if m["mode"]=="instrumental":
+                provider_options={"instrumental":True}
+                if "breakdown_execution" in p:
+                    from song_studio_breakdown import verify_breakdown
+                    compiled=p["breakdown_execution"]
+                    if not verify_breakdown(compiled) or any(p[k]!=compiled["package"][k] for k in ("lyrics","style","exclude","arrangement_note")):raise ValueError("compiled breakdown changed; review a new candidate")
+                    provider_options.update({"model":p["model"],"duration":compiled["planned_seconds"],"duration_strict":True})
+                binding["provider_options_sha256"]=sha(provider_options)
             receipts=[e["data"] for e in self._events(c,rid,"suno_handoff_prepared") if e["data"].get("candidate_id")==cid]
             if receipts:
                 if len(receipts)!=1 or {k:v for k,v in receipts[0].items() if k!="receipt_sha256"}!=binding or receipts[0].get("receipt_sha256")!=sha(binding):
@@ -330,7 +380,9 @@ class Studio:
             else:
                 receipt={**binding,"receipt_sha256":sha(binding)}
                 self.event(c,rid,"suno_handoff_prepared",receipt)
-            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"fields":fields,"receipt_sha256":receipt["receipt_sha256"],"status":"prepared_not_sent"}
+            result={"run_id":rid,"candidate_id":cid,"package_sha256":ph,"fields":fields,"receipt_sha256":receipt["receipt_sha256"],"status":"prepared_not_sent"}
+            if provider_options is not None:result["provider_options"]=provider_options
+            return result
     def feedback(self,rid,cid,package_sha256,payload,outcome=None,scope="song"):
         if scope!="song":raise ValueError("canonical learning requires existing reviewed proposal workflow")
         check_schema(payload,FEEDBACK_SCHEMA)
@@ -399,7 +451,7 @@ class Studio:
             except Exception:current=False
             active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
             background=self._background(c,rid,m,active,"resume") if current else None
-            return {"background_methods":background,"run_id":rid,"manifest":m,"knowledge":pins,"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows,"working_copy":self._working_copy(c,rid,m)}
+            return {"background_methods":background,"run_id":rid,"manifest":m,"knowledge":pins,"knowledge_sha256":sha(pins),"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows,"working_copy":self._working_copy(c,rid,m)}
     def compare(self,rid):
         run=self.get_run(rid)
         return {"run_id":rid,"current":run["current"],"candidates":run["candidates"],"note":"Compare actual drafts, hard checks and attributed reviews; no automatic artistic ranking."}
