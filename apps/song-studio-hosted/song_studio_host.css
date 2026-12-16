@@ -75,3 +75,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .tabs a.active{color:var(--room,var(--accent));border-color:var(--room,var(--accent));background:rgba(var(--room-rgb,142,226,191),.08)}
 .page-hero[data-art="lyrics"],.page-hero[data-art="style"],.page-hero[data-art="references"],.page-hero[data-art="versions"],.page-hero[data-art="overview"],.page-hero[data-art="new"],.page-hero[data-art="songs"]{border-left:3px solid var(--room,var(--accent))}
 @media(max-width:720px){.tabs{gap:3px}.tabs a{font-size:13px;padding:8px 10px}.tabs a svg{width:16px;height:16px;flex-basis:16px}}
+
+/* SWE-129: managed instrumental breakdown workflow */
+.breakdown-card{padding:14px;border:1px solid var(--line);border-radius:10px;background:#13181a;min-width:0}
+.breakdown-bars{display:grid;gap:6px;margin:8px 0}
+.breakdown-bar{display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;background:#1a2124;font-size:13px}
+.check-row{display:flex;align-items:flex-start;gap:10px;margin:10px 0;font-size:13px;color:var(--text);cursor:pointer;line-height:1.45}
+.check-row input[type="checkbox"]{width:18px;height:18px;min-height:18px;margin:2px 0 0;padding:0;flex:0 0 18px;accent-color:var(--accent)}
+.breakdown-field{margin:8px 0}
+.breakdown-field textarea{font-size:13px;line-height:1.5}

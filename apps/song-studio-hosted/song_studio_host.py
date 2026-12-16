@@ -294,12 +294,40 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
                 raw.extend(chunk)
                 if len(raw)>65536:raise ValueError("creation request too large")
             b=json.loads(raw)
-            if not isinstance(b,dict) or set(b)!={"request_id","title","brief"}:
+            if not isinstance(b,dict) or set(b)-{"mode"}!={"request_id","title","brief"}:
                 raise ValueError("invalid creation request")
-            result=await run_in_threadpool(ws.call,"create_song",b["request_id"],b["title"],b["brief"])
+            mode=b.get("mode","compose")
+            if mode=="compose":
+                fn=ws.call if hasattr(ws,"call") else lambda op,*a:getattr(ws,op)(*a)
+                result=await run_in_threadpool(fn,"create_song",b["request_id"],b["title"],b["brief"])
+            elif mode=="instrumental":
+                from song_studio_managed_breakdown import create_breakdown_song
+                result=await run_in_threadpool(create_breakdown_song,ws,b["request_id"],b["title"],b["brief"])
+            else:
+                raise ValueError("invalid creation mode")
             return secure_headers(JSONResponse(result))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"invalid or conflicting song creation request"},status_code=400))
+    @server.custom_route("/api/songs/breakdown",methods=["GET","POST"])
+    async def managed_breakdown(request):
+        from song_studio_managed_breakdown import BreakdownConflictError,BreakdownInputError,breakdown_state,dispatch_breakdown_action
+        try:
+            await run_in_threadpool(verify_request,request)
+            if request.method=="GET":
+                if set(request.query_params.keys())!={"run_id"}:raise BreakdownInputError("Invalid breakdown query.")
+                result=await run_in_threadpool(breakdown_state,ws,request.query_params["run_id"])
+                return secure_headers(JSONResponse(result))
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>65536:raise BreakdownInputError("Breakdown request too large.")
+            b=json.loads(raw)
+            result=await run_in_threadpool(dispatch_breakdown_action,ws,b)
+            return secure_headers(JSONResponse(result))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except BreakdownConflictError as exc:return secure_headers(JSONResponse({"error":str(exc)},status_code=409))
+        except BreakdownInputError as exc:return secure_headers(JSONResponse({"error":str(exc)},status_code=400))
+        except (ValueError,TypeError,KeyError):return secure_headers(JSONResponse({"error":"Invalid breakdown request."},status_code=400))
     @server.custom_route("/api/songs/save",methods=["POST"])
     async def save_song(request):
         try:
@@ -313,7 +341,8 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
             if not isinstance(b,dict) or set(b)-{"arrangement_note"}!=required or ("arrangement_note" in b and not isinstance(b["arrangement_note"],str)):
                 raise ValueError("invalid save request")
             if not isinstance(b["request_id"],str) or not isinstance(b["run_id"],str):raise ValueError("invalid save request")
-            result=await run_in_threadpool(ws.call,"save_working_copy",b.pop("run_id"),**b)
+            fn=ws.call if hasattr(ws,"call") else lambda op,*a,**k:getattr(ws,op)(*a,**k)
+            result=await run_in_threadpool(fn,"save_working_copy",b.pop("run_id"),**b)
             return secure_headers(JSONResponse(result))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except (ValueError,TypeError,KeyError) as exc:

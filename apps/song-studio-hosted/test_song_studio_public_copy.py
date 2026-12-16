@@ -16,4 +16,28 @@ class PublicCopy(unittest.TestCase):
         repo=ROOT.parent.parent
         self.assertIn("docs/copywriting-workflow.md",(repo/"AGENTS.md").read_text(encoding="utf-8"))
         self.assertTrue((repo/"docs"/"copywriting-workflow.md").is_file())
+    def test_managed_breakdown_copy_clarity_and_honesty(self):
+        js=(ROOT/"song_studio_host.js").read_text(encoding="utf-8")
+        section=js.split("function breakdownBuilder(",1)[1].split("function style(",1)[0]
+        for expected in (
+            "Plan a 30- or 60-second heavy instrumental breakdown",
+            "Build bar plan & prompts",
+            "Review bar plan & prompts",
+            "Approve for Suno",
+            "Save & get Suno prompts",
+            "Ready to paste into Suno",
+            "Text prompts only — Suno generates the audio.",
+            "Production cues (paste into Lyrics)",
+        ):
+            self.assertIn(expected,js)
+        for forbidden in (
+            "receipt_sha256",
+            "cross_field",
+            "background_methods",
+            "playbook_card",
+            "creator_selection_declared",
+            "suno_handoff_prepared",
+            "Audio generated",
+        ):
+            self.assertNotIn(forbidden,section)
 if __name__=="__main__":unittest.main()
