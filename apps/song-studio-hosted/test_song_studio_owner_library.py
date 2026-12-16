@@ -18,6 +18,39 @@ class Memory(Workspace):
     def transaction(self):yield None
     def _load(self,c):return copy.deepcopy(self.bundle)
 class LibraryTests(unittest.TestCase):
+    def test_native_knowledge_result_schema_and_owner_only_access(self):
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        s=Settings("https://auth.example.net","https://studio.example.net",hashlib.sha256(b"fixture-owner").hexdigest(),"postgresql://fixture","fixture")
+        v=OwnerVerifier(s,SimpleNamespace(get_signing_key_from_jwt=lambda t:SimpleNamespace(key=key.public_key())))
+        def headers(sub=None):
+            h={"Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-03-26"}
+            if sub:
+                n=int(time.time())
+                h["Authorization"]="Bearer "+jwt.encode(dict(sub=sub,iss=s.issuer,aud=s.resource,iat=n-1,exp=n+120,scope="song:studio",azp="fixture"),key,algorithm="RS256",headers={"kid":"fixture"})
+            return h
+        with TestClient(create_app(s,Memory(),v),base_url=s.origin) as c:
+            def rpc(method,params,sub):
+                return c.post("/mcp",headers=headers(sub),json={"jsonrpc":"2.0","id":1,"method":method,"params":params})
+            listing=rpc("tools/list",{},"fixture-owner").json()["result"]["tools"]
+            tool=next(x for x in listing if x["name"]=="get_knowledge")
+            schema=tool["outputSchema"]
+            self.assertIn("result",schema["properties"])
+            self.assertIn("result",schema["required"])
+            args={"name":"get_knowledge","arguments":{"id":"edm-fixture-1","revision":1}}
+            for sub in (None,"other"):
+                r=rpc("tools/call",args,sub)
+                self.assertEqual(r.status_code,401)
+                self.assertNotIn("PRIVATE CANARY",r.text)
+            r=rpc("tools/call",args,"fixture-owner")
+            self.assertEqual(r.status_code,200,r.text)
+            result=r.json()["result"]
+            self.assertFalse(result.get("isError"),result)
+            record=result["structuredContent"]["result"]
+            self.assertEqual(record["id"],"edm-fixture-1")
+            self.assertEqual(record["revision"],1)
+            self.assertIn("PRIVATE CANARY",record["content"])
+            bad=rpc("tools/call",{"name":"get_knowledge","arguments":{"id":"edm-fixture-1","revision":99}},"fixture-owner").json()["result"]
+            self.assertTrue(bad.get("isError"),bad)
     def test_no_research_browsing_for_any_identity(self):
         key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
         s=Settings("https://auth.example.net","https://studio.example.net",hashlib.sha256(b"fixture-owner").hexdigest(),"postgresql://fixture","fixture")

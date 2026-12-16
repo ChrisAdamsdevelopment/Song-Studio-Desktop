@@ -49,6 +49,17 @@ def normalized(s):return "".join(x for x in unicodedata.normalize("NFKC",s).case
 def bounded(s,n,name,required=True):
     if not isinstance(s,str) or len(s)>n or (required and not s.strip()):raise ValueError("invalid "+name)
     return s
+def validate_arrangement_note(note):
+    bounded(note,2400,"arrangement",False)
+    if not note:return
+    m=re.fullmatch(r"Arrangement plan: (\d+) BPM, (2/4|3/4|4/4|5/4|7/4|6/8|9/8|12/8)( \(dotted-quarter pulse\))?, target (\d+):([0-5]\d), (lyric|manual) sections, (.+)",note)
+    if not m or not 20<=int(m[1])<=400 or not 15<=60*int(m[4])+int(m[5])<=900 or bool(m[3])!=m[2].endswith("/8"):
+        raise ValueError("invalid arrangement")
+    rows=m[7].split(" > ")
+    if not 1<=len(rows)<=40:raise ValueError("invalid arrangement")
+    for row in rows:
+        r=re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{0,31} (\d+) bars",row)
+        if not r or not 1<=int(r[1])<=128:raise ValueError("invalid arrangement")
 def string_list(xs,n,name):
     if not isinstance(xs,list) or len(xs)>n:raise ValueError("invalid "+name)
     return [bounded(x,500,name) for x in xs]
@@ -117,9 +128,11 @@ class Studio:
         if self.background_loader is None:return None
         saved=self._events(c,rid,"working_copy_saved")
         work=saved[-1]["data"] if saved else {"revision":0,"style":"","reference_notes":""}
-        context={"manifest":sha(m),"stages":{k:v["sha256"] for k,v in active.items()},"working_revision":work["revision"],"working_context":sha([work["style"],work["reference_notes"]])}
+        work_context=[work["style"],work["reference_notes"]]
+        if work.get("arrangement_note"):work_context.append(work["arrangement_note"])
+        context={"manifest":sha(m),"stages":{k:v["sha256"] for k,v in active.items()},"working_revision":work["revision"],"working_context":sha(work_context)}
         # No private lyric text sent to a provider; this is local server retrieval only.
-        query=" ".join([m["brief"],work["style"],work["reference_notes"]]+[canonical(v["payload"]) for v in active.values()])
+        query=" ".join([m["brief"]]+work_context+[canonical(v["payload"]) for v in active.values()])
         packet=self.background_loader(query,stage)
         if not packet["records"]:raise ValueError("background music methods unavailable")
         return {**packet,"run_id":rid,"context":context,"receipt_sha256":sha({"run_id":rid,"context":context,"packet":packet})}
@@ -305,6 +318,8 @@ class Studio:
             if ph!=package_sha256:raise ValueError("handoff hash mismatch")
             approvals=[e for e in self._events(c,rid,"creator_selection_declared") if e["data"].get("candidate_id")==cid and e["data"].get("package_sha256")==ph]
             if len(approvals)!=1:raise ValueError("Explicit creator selection required for Suno handoff")
+            if re.search(r"(?:^|;)\s*Arrangement plan:",p["style"],re.I):
+                raise ValueError("Remove planner metadata and review the revised Style before handoff")
             fields={k:p[k] for k in ("title","lyrics","style","exclude")}
             binding={"candidate_id":cid,"package_sha256":ph,"fields_sha256":sha(fields),"selection_seq":approvals[0]["seq"],"review_hashes":{k:r["sha256"] for k,r in reviews.items()},"target":"Suno","status":"prepared_not_sent"}
             receipts=[e["data"] for e in self._events(c,rid,"suno_handoff_prepared") if e["data"].get("candidate_id")==cid]
@@ -332,12 +347,16 @@ class Studio:
         row=c.execute("SELECT id,package FROM candidates WHERE run_id=? ORDER BY created DESC,id DESC LIMIT 1",(rid,)).fetchone()
         draft=json.loads(row["package"]) if row else {}
         return {"revision":0,"title":draft.get("title","Untitled song"),"lyrics":draft.get("lyrics",manifest.get("source","")),"style":draft.get("style",""),"exclude":draft.get("exclude",""),"reference_notes":"","updated_at":None,"source_candidate_id":row["id"] if row else None}
-    def save_working_copy(self,rid,expected_revision,title,lyrics,style,exclude="",reference_notes="",source_candidate_id=None,request_id=None):
+    def save_working_copy(self,rid,expected_revision,title,lyrics,style,exclude="",reference_notes="",source_candidate_id=None,request_id=None,arrangement_note=None):
         bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(style,1000,"style",False);bounded(exclude,2000,"exclude",False);bounded(reference_notes,16000,"reference notes",False)
         if type(expected_revision) is not int or expected_revision<0:raise ValueError("invalid working-copy revision")
         if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id)):
             raise ValueError("invalid save request")
-        fingerprint=sha({"revision":expected_revision,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"source_candidate_id":source_candidate_id}) if request_id is not None else None
+        payload={"revision":expected_revision,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"source_candidate_id":source_candidate_id}
+        if arrangement_note is not None:
+            validate_arrangement_note(arrangement_note)
+            payload["arrangement_note"]=arrangement_note
+        fingerprint=sha(payload) if request_id is not None else None
         with transaction(self.db) as c:
             m,_,_=self._load(c,rid,False)
             previous=self._working_copy(c,rid,m)
@@ -352,6 +371,8 @@ class Studio:
             if previous["revision"]!=expected_revision:raise ValueError("Song changed elsewhere. Reload before saving.")
             if source_candidate_id is not None:self._raw_candidate(c,rid,source_candidate_id)
             data={"revision":expected_revision+1,"title":title,"lyrics":lyrics,"style":style,"exclude":exclude,"reference_notes":reference_notes,"updated_at":now(),"source_candidate_id":source_candidate_id if source_candidate_id is not None else previous.get("source_candidate_id")}
+            if arrangement_note is not None or "arrangement_note" in previous:
+                data["arrangement_note"]=previous.get("arrangement_note","") if arrangement_note is None else arrangement_note
             self.event(c,rid,"working_copy_saved",data)
             if request_id is not None:
                 self.event(c,rid,"working_copy_save_receipt",{"request_id":request_id,"request_sha256":fingerprint,"revision":data["revision"]})

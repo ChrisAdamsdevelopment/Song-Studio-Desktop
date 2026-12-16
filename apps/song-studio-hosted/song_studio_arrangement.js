@@ -33,7 +33,13 @@ function parseNote(note){
 function notes(style){return String(style||"").split(";").map((text,index)=>({text,index})).filter(p=>p.text.trim().toLowerCase().startsWith(prefix.toLowerCase()))}
 function saved(style){const ns=notes(style);if(ns.length>1)throw Error("Multiple arrangement notes. Keep one before applying a new plan.");return ns.length?parseNote(ns[0].text):null}
 function stale(lyrics,plan){const labels=sections(lyrics);return (labels.length>0||plan.source==="lyrics")&&(plan.source!=="lyrics"||labels.length!==plan.rows.length||labels.some((l,i)=>l.toLowerCase()!==plan.rows[i].label.toLowerCase()))}
-function apply(style,plan,lyrics){
+function cleanStyle(style){
+ const raw=String(style||""),ns=notes(raw);
+ if(!ns.length)return raw;
+ saved(raw);
+ return raw.split(";").filter((_,i)=>!ns.some(n=>n.index===i)).join(";").trim();
+}
+function checkPlan(style,plan,lyrics){
  const p=calculate(plan);if(stale(lyrics,p))throw Error("Lyric sections changed. Sync the arrangement before applying.");
  const raw=String(style||""),ns=notes(raw);saved(raw);const parts=raw.split(";");
  const base=parts.filter((_,i)=>!ns.some(n=>n.index===i)).join(";");
@@ -42,12 +48,28 @@ function apply(style,plan,lyrics){
  if(tempos.some(t=>t!==p.bpm))throw Error("Style specifies a different tempo. Resolve it before applying.");
  const meters=[...base.matchAll(/\b(2\/4|3\/4|4\/4|5\/4|7\/4|6\/8|9\/8|12\/8)\b/g)].map(m=>m[1]);
  if(meters.some(t=>t!==p.meter))throw Error("Style specifies a different time signature. Resolve it before applying.");
+ return {p,raw,ns,parts,base,tempos,meters};
+}
+function keep(style,plan,lyrics){
+ const {p,tempos,meters}=checkPlan(style,plan,lyrics);
+ let result=cleanStyle(style);
+ const pulse=[...(!tempos.length?[p.bpm+" BPM"]:[]),...(!meters.length?[p.meter+(p.meter.endsWith("/8")?" (dotted-quarter pulse)":"")]:[])].join(", ");
+ if(pulse)result+=(result.trim()?(result.trimEnd().endsWith(";")?" ":"; "):"")+pulse;
+ if(result.length>1000)throw Error("The tempo and meter would exceed the 1000-character Style limit.");
+ return {style:result,arrangement_note:format(p)};
+}
+function sectionCues(plan){
+ const p=calculate(plan);
+ return p.rows.map(r=>"["+r.label+"]\n[Arrangement: "+r.bars+" bars]").join("\n\n");
+}
+function apply(style,plan,lyrics){
+ const {p,raw,ns,parts}=checkPlan(style,plan,lyrics);
  const note=format(p);let result;
  if(ns.length){const i=ns[0].index,leading=/^\s*/.exec(parts[i])[0],trailing=/\s*$/.exec(parts[i])[0];parts[i]=leading+note+trailing;result=parts.join(";")}
  else result=raw+(raw.trim()?(raw.trimEnd().endsWith(";")?" ":"; "):"")+note;
  if(result.length>1000)throw Error("The arrangement would exceed the 1000-character Style limit. Shorten Style or the plan.");
  return result;
 }
-const api={METERS,sections,rowsFor,calculate,timeLabel,format,saved,stale,apply};
+const api={METERS,sections,rowsFor,calculate,timeLabel,format,saved,stale,apply,cleanStyle,keep,sectionCues,parseNote};
 if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.SongArrangement=api;
 })(globalThis);
