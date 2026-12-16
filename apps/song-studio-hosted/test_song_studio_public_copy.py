@@ -72,4 +72,14 @@ class PublicCopy(unittest.TestCase):
             "No sung stage notes",
         ):
             self.assertNotIn(forbidden,section)
+    def test_customer_workspace_copy_clarity_and_disabled_paid_ai_gate(self):
+        js=(ROOT/"song_studio_host.js").read_text(encoding="utf-8")
+        for expected in (
+            "Sign in with Google",
+            "AI lyric and style suggestions aren't turned on in this workspace.",
+            "Your lyric editor, syllable and rhyme checker, arrangement planner, breakdown builder, and vocal director are ready to use.",
+            "Available songwriting tools are free to use right now — paid memberships aren't turned on.",
+            "Sandbox mode — no real charges.",
+        ):
+            self.assertIn(expected,js)
 if __name__=="__main__":unittest.main()

@@ -1,7 +1,18 @@
 "use strict";
 const $=id=>document.getElementById(id);
+const isCustomerSurface=location.pathname.startsWith("/customer/");
+const BASE_PATH=isCustomerSurface?"/customer/workspace":"/";
+const PKCE_KEY=isCustomerSurface?"studio-customer-pkce":"studio-pkce";
+const LAST_SONG_KEY=isCustomerSurface?"studio-customer-last-song":"studio-last-song";
+const API_CONFIG=isCustomerSurface?"/api/customer/workspace/config":"/api/config";
+const API_ACCOUNT=isCustomerSurface?"/api/customer/workspace/account":"/api/account";
+const API_SONGS_CREATE=isCustomerSurface?"/api/customer/workspace/songs/create":"/api/songs/create";
+const API_SONGS_SAVE=isCustomerSurface?"/api/customer/workspace/songs/save":"/api/songs/save";
+const API_SONGS_BREAKDOWN=isCustomerSurface?"/api/customer/workspace/songs/breakdown":"/api/songs/breakdown";
+const API_SONGS_VOCAL=isCustomerSurface?"/api/customer/workspace/songs/vocal":"/api/songs/vocal";
+const API_LYRIC_ANALYSIS=isCustomerSurface?"/api/customer/workspace/lyric-analysis":"/api/lyric-analysis";
 let config,token,seq=0,tools=[],project=null,run=null,breakdownInfo=null,vocalInfo=null,dirty=false,viewEpoch=0,routeLock=false,loading=false,saving=false;
-let lastSongHash=sessionStorage.getItem("studio-last-song")||"",songQuery="",historyFilter="all";
+let lastSongHash=sessionStorage.getItem(LAST_SONG_KEY)||"",songQuery="",historyFilter="all";
 const pageNames={songs:"My songs",new:"New song",settings:"Your account",tests:"Test projects",overview:"Overview",lyrics:"Lyrics",style:"Style",references:"References",versions:"History"};
 const el=(tag,text="",cls="")=>{const n=document.createElement(tag);if(text!=="")n.textContent=text;if(cls)n.className=cls;return n};
 const add=(parent,...nodes)=>{parent.append(...nodes);return parent};
@@ -20,7 +31,7 @@ function actionIcon(text){
  if(/^(?:Add |\+ )/.test(text))return "add";
  if(/^Restore(?: |$)/.test(text))return "undo";
  if(/^Compare /.test(text))return "compare";
- if(/^Open (?:Suno|ChatGPT)$/.test(text))return "external";
+ if(/^Open (?:Suno|ChatGPT|sandbox membership & credits)$/.test(text))return "external";
  if(/^Continue (?:with|in) ChatGPT$/.test(text)||text==="Request AI suggestion")return "assist";
  if(/^Refresh /.test(text)||text==="Update song methods"||text==="Try another")return "refresh";
  if(/^Download /.test(text))return "download";
@@ -41,31 +52,45 @@ const random=()=>b64url(crypto.getRandomValues(new Uint8Array(32)));
 async function login(){
  if(!config?.client_id)throw Error("Sign-in is temporarily unavailable. Please try again later.");
  const state=random(),verifier=random(),challenge=b64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier)));
- sessionStorage.setItem("studio-pkce",JSON.stringify({state,verifier,returnTo:location.hash}));
- const q=new URLSearchParams({client_id:config.client_id,response_type:"code",redirect_uri:location.origin+"/",scope:config.scope,audience:config.resource,resource:config.resource,state,code_challenge:challenge,code_challenge_method:"S256"});
+ sessionStorage.setItem(PKCE_KEY,JSON.stringify({state,verifier,returnTo:location.hash}));
+ const authParams={client_id:config.client_id,response_type:"code",redirect_uri:location.origin+BASE_PATH,scope:config.scope,state,code_challenge:challenge,code_challenge_method:"S256"};
+ if(isCustomerSurface){authParams.audience=config.audience;authParams.connection="google-oauth2"}
+ else{authParams.audience=config.resource;authParams.resource=config.resource}
+ const q=new URLSearchParams(authParams);
  location.assign(config.issuer+"authorize?"+q)
 }
 async function callback(){
  const q=new URLSearchParams(location.search);if(!q.has("code"))return;
- const saved=sessionStorage.getItem("studio-pkce");sessionStorage.removeItem("studio-pkce");history.replaceState(null,"","/");
+ const saved=sessionStorage.getItem(PKCE_KEY);sessionStorage.removeItem(PKCE_KEY);history.replaceState(null,"",BASE_PATH);
  if(!saved)throw Error("No matching sign-in session.");
  const p=JSON.parse(saved);if(p.state!==q.get("state"))throw Error("Sign-in session mismatch.");
- const r=await fetch(config.issuer+"oauth/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({grant_type:"authorization_code",client_id:config.client_id,code:q.get("code"),redirect_uri:location.origin+"/",code_verifier:p.verifier})});
+ const r=await fetch(config.issuer+"oauth/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({grant_type:"authorization_code",client_id:config.client_id,code:q.get("code"),redirect_uri:location.origin+BASE_PATH,code_verifier:p.verifier})});
  if(!r.ok)throw Error("Sign-in failed. Try again.");const obj=await r.json();if(typeof obj.access_token!=="string")throw Error("Sign-in failed.");token=obj.access_token;
- if(/^#(?:songs|new|settings|tests|song\/[a-f0-9]{32}(?:\/(?:lyrics|style|references|versions))?)$/.test(p.returnTo||""))history.replaceState(null,"","/"+p.returnTo)
+ if(/^#(?:songs|new|settings|tests|song\/[a-f0-9]{32}(?:\/(?:lyrics|style|references|versions))?)$/.test(p.returnTo||""))history.replaceState(null,"",BASE_PATH+p.returnTo)
 }
 async function request(path,opts={}){
  if(!token)throw Error("Sign in to open your songs.");
  const r=await fetch(path,{...opts,headers:{...opts.headers,Authorization:"Bearer "+token},cache:"no-store"});
  if(r.status===401||r.status===403){token=undefined;$("login").hidden=false;$("logout").hidden=true;$("connection").textContent="Signed out";throw Error("Your session ended. Sign in again.")}
- if(r.status===409&&path==="/api/songs/save")throw Error("Song changed elsewhere. Copy your edits before reloading.");
- if(!r.ok){let msg="We could not complete that request. Please try again.";if(path.startsWith("/api/songs/breakdown")||path.startsWith("/api/songs/vocal")){try{const j=await r.json();if(typeof j?.error==="string"&&j.error.trim())msg=j.error}catch{}}const err=Error(msg);err.httpStatus=r.status;throw err}return r
+ if(r.status===409&&path===API_SONGS_SAVE)throw Error("Song changed elsewhere. Copy your edits before reloading.");
+ if(r.status===404&&path.startsWith("/api/customer/workspace/songs/"))throw Error("Song not found.");
+ if(!r.ok){let msg="We could not complete that request. Please try again.";if(path.startsWith(API_SONGS_BREAKDOWN)||path.startsWith(API_SONGS_VOCAL)){try{const j=await r.json();if(typeof j?.error==="string"&&j.error.trim())msg=j.error}catch{}}const err=Error(msg);err.httpStatus=r.status;throw err}return r
 }
 async function rpc(method,params={}){
+ if(isCustomerSurface)throw Error("This operation is not available in the customer workspace.");
  const r=await request("/mcp",{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json, text/event-stream","MCP-Protocol-Version":"2025-11-25"},body:JSON.stringify({jsonrpc:"2.0",id:++seq,method,params})});
  const v=await r.json();if(v.error)throw Error("We could not complete that action. Please try again.");return v.result
 }
-async function call(name,args={}){const r=await rpc("tools/call",{name,arguments:args});if(r.isError){const t=r.content?.find(x=>x.type==="text")?.text||"";throw Error(/Song changed elsewhere/.test(t)?"Song changed elsewhere. Copy your edits before reloading.":"Studio could not complete that action. Check your input or try again.")}if(r.structuredContent!==undefined)return r.structuredContent.result??r.structuredContent;const t=r.content?.find(x=>x.type==="text")?.text;return t?JSON.parse(t):r}
+async function call(name,args={}){
+ if(isCustomerSurface){
+  if(name==="list_song_runs"){const q=args.limit?("?limit="+encodeURIComponent(args.limit)):"";return (await (await request("/api/customer/workspace/songs"+q)).json()).songs}
+  if(name==="resume_song")return (await request("/api/customer/workspace/songs/run?run_id="+encodeURIComponent(args.run_id))).json();
+  if(name==="set_song_history_archived")return (await request("/api/customer/workspace/songs/history",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({run_id:args.run_id,entry_ids:args.entry_ids,archived:args.archived})})).json();
+  if(name==="build_instrumental_breakdown")return (await request("/api/customer/workspace/breakdown-preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({duration:args.duration,profile:args.profile,bpm:args.bpm})})).json();
+  throw Error("AI and external operations are not enabled in this workspace.")
+ }
+ const r=await rpc("tools/call",{name,arguments:args});if(r.isError){const t=r.content?.find(x=>x.type==="text")?.text||"";throw Error(/Song changed elsewhere/.test(t)?"Song changed elsewhere. Copy your edits before reloading.":"Studio could not complete that action. Check your input or try again.")}if(r.structuredContent!==undefined)return r.structuredContent.result??r.structuredContent;const t=r.content?.find(x=>x.type==="text")?.text;return t?JSON.parse(t):r
+}
 function go(hash){location.hash=hash}
 function songPath(hash){const m=/^#song\/([a-f0-9]{32})(?:\/(lyrics|style|references|versions))?$/.exec(hash);return m?{id:m[1],tab:m[2]||""}:null}
 function returnLink(){if(lastSongHash&&songPath(lastSongHash))return link("← Back to song",lastSongHash,"quiet");return link("← My songs","#songs","quiet")}
@@ -77,7 +102,7 @@ function pageHero(title,desc,action,view){const h=heading(title,desc,action);h.c
 function signedOut(){
  document.body.dataset.session="guest";
  const root=el("section","","launch-welcome"),hero=el("div","","launch-hero"),intro=el("div","","launch-intro");
- add(intro,el("span","SONGWRITING FOR SUNO & UDIO","kicker"),el("h1","Build your song before you hit Generate."),el("p","Write and revise lyrics, check how the words fit, and build a detailed music prompt you can take to Suno or Udio."),btn("Sign in",login,"primary launch-cta"));
+ add(intro,el("span","SONGWRITING FOR SUNO & UDIO","kicker"),el("h1","Build your song before you hit Generate."),el("p","Write and revise lyrics, check how the words fit, and build a detailed music prompt you can take to Suno or Udio."),btn(isCustomerSurface?"Sign in with Google":"Sign in",login,"primary launch-cta"));
  const canvas=el("div","","launch-canvas");
  const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Start with an idea."),el("p","Start with your own lyrics, or describe what you want the song to be about."));
 
@@ -107,7 +132,7 @@ async function songs(epoch,testOnly=false){
  for(const r of matches){if(!validRun(r.run_id))continue;const isInst=r.mode==="instrumental";const c=link("","#song/"+r.run_id,"card song-card");add(c,artImage("song-cover.webp","song-cover-art",64,64),el("h2",r.title||"Untitled song"),el("p",isInst?(r.has_style?"Instrumental breakdown":"New breakdown"):r.has_lyrics&&r.has_style?"Lyrics & sound":r.has_lyrics?"Lyrics":r.has_style?"Sound":"New song","excerpt"));const chips=el("div","","chip-row");add(chips,chip(isInst?(r.has_lyrics?"Cues":"Add cues"):r.has_lyrics?"Lyrics":"Add lyrics",r.has_lyrics),chip(r.has_style?"Style":"Add style",r.has_style));add(c,chips,el("span",dateLabel(r.updated_at||r.created),"meta"));grid.append(c)}}
  input.addEventListener("input",render);render()
 }
-const CREATE_PENDING="studio-pending-create-v1";
+const CREATE_PENDING=isCustomerSurface?"studio-customer-pending-create-v1":"studio-pending-create-v1";
 function pendingCreation(){
  const raw=sessionStorage.getItem(CREATE_PENDING);
  if(!raw)return null;
@@ -120,7 +145,7 @@ async function startSeparateBreakdownSong(){
  if(dirty)throw Error("Save your current song edits first so nothing is lost.");
  const baseTitle=(project?.title||"").trim(),name=baseTitle?baseTitle+" (Breakdown)":"Instrumental breakdown";
  const brief=(run?.manifest?.brief||"").trim()||"30-second heavy instrumental metal breakdown";
- const response=await request("/api/songs/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id:randomHex16(),title:name.slice(0,200),brief:brief.slice(0,8000),mode:"instrumental"})});
+ const response=await request(API_SONGS_CREATE,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id:randomHex16(),title:name.slice(0,200),brief:brief.slice(0,8000),mode:"instrumental"})});
  const result=await response.json();
  if(!validRun(result.run_id))throw Error("Breakdown song creation could not be confirmed.");
  dirty=false;project=null;run=null;breakdownInfo=null;vocalInfo=null;go("#song/"+result.run_id+"/style");
@@ -147,7 +172,7 @@ function newSong(){
    lockFields();
    const {request_id,title:requestedTitle,brief,songMode}=draft;
    const createBody=songMode==="instrumental"?{request_id,title:requestedTitle,brief,mode:"instrumental"}:{request_id,title:requestedTitle,brief};
-   const response=await request("/api/songs/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(createBody)});
+   const response=await request(API_SONGS_CREATE,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(createBody)});
    const result=await response.json();
    if(!validRun(result.run_id))throw Error("Song creation could not be confirmed.");
    if(pendingCreation()?.request_id===draft.request_id)sessionStorage.removeItem(CREATE_PENDING);
@@ -173,7 +198,7 @@ async function save(){
    pendingSave={target,payload:{run_id:id,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join(""),expected_revision:target.revision,...saveFields(target)}};
   }
   const attempt=pendingSave;
-  const response=await request("/api/songs/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(attempt.payload)});
+  const response=await request(API_SONGS_SAVE,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(attempt.payload)});
   const r=await response.json();
   if(r.revision!==attempt.payload.expected_revision+1)throw Error("We could not complete that request. Please try again.");
   pendingSave=null;
@@ -191,10 +216,16 @@ async function save(){
 function tabIcon(key){return studioIcon(key==="versions"?"history":key)}
 function projectTop(tab){const view=tab||"overview",h=pageHero(tab?pageNames[view]:project.title||"Untitled song",tab?project.title||"Untitled song":"Your song at a glance.",btn("Save song",save,"primary"),view);const l=el("div","","toolbar");const state=el("span",dirty?"Unsaved changes":project.updated_at?"Saved":"Ready to edit","save-state"+(dirty?" unsaved":" saved"));state.id="save-state";l.append(state);if(tab)l.append(link("← Overview","#song/"+run.run_id,"small"));else l.append(link("← My songs","#songs","small"));h.firstChild.append(l);const tabs=el("nav","","tabs");tabs.setAttribute("aria-label","Song sections");for(const [key,label] of [["","Overview"],["lyrics","Lyrics"],["style","Style"],["references","References"],["versions","History"]]){const a=link(label,"#song/"+run.run_id+(key?"/"+key:""),key===tab?"active":"");if(key===tab)a.setAttribute("aria-current","page");a.prepend(tabIcon(key||"overview"));tabs.append(a)}$("page").append(tabs)}
 function previewCard(title,key,desc){const p=panel(title,desc);const text=project[key]||"";p.append(el("div",text||"Nothing here yet. Start when you're ready.","preview"));const a=el("div","","actions");add(a,link(text?"Edit "+title.toLowerCase():"Create "+title.toLowerCase(),"#song/"+run.run_id+"/"+key,"primary"));if(text)a.append(btn("Copy",()=>copy(key==="style"?SongArrangement.cleanStyle(text):text,title+" copied"),"quiet"));p.append(a);return p}
-function overview(){const isInst=run?.manifest?.mode==="instrumental";const [b,i]=field("Project title",project.title,{max:200});i.addEventListener("input",()=>setField("title",i.value));$("page").append(b);const grid=el("div","","overview-grid");add(grid,previewCard("Lyrics","lyrics",isInst?"Bar-timed instrumental production cues.":"Words, structure and performance cues."),previewCard("Style","style","Sound, instruments, vocals and production."));$("page").append(grid);const p=panel("Make your track","Copy your lyrics and sound, or keep writing.");if(isInst&&breakdownInfo?.saved_package&&!dirty){const pkg=breakdownInfo.saved_package,box=el("div","","breakdown-card");const badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip("Model: "+pkg.provider_options.model),chip("Target: "+pkg.provider_options.duration+"s"));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, and paste each field below (keep Custom Lyrics open for the bracketed cues). Actual generated audio length in Suno can vary.","hint"));p.append(box)}else if(isInst&&breakdownInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Style to build and approve a fresh breakdown set for Suno.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.saved_package&&!dirty){const pkg=vocalInfo.saved_package,opts=pkg.provider_options||{model:pkg.model},box=el("div","","breakdown-card"),badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip(VOCAL_CAST_LABELS[pkg.cast_type]||"Vocal setup"),chip("Model: "+opts.model));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, leave Vocal Gender unselected for multi-voice songs (and skip single-voice Personas), and paste each field one by one below.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Lyrics to build and approve a fresh vocal setup for Suno.","hint"));p.append(box)}const bar=el("div","","actions");add(bar,btn("Copy song fields",()=>copy("Lyrics\n"+project.lyrics+"\n\nStyle\n"+SongArrangement.cleanStyle(project.style)+"\n\nExclude\n"+project.exclude,"Song fields copied"),"primary"),...(isInst?[link("Breakdown builder","#song/"+run.run_id+"/style","secondary")]:[link("Vocal & duet director","#song/"+run.run_id+"/lyrics","secondary")]),btn("Continue with ChatGPT",()=>handoff("Review the song as a whole and suggest targeted improvements.")),link("Song history","#song/"+run.run_id+"/versions","quiet"));p.append(bar);const exports=el("div","","export-grid");for(const [key,label] of [["lyrics",isInst?"Production cues (Lyrics)":"Lyrics"],["style","Style"],["exclude","Exclude styles"]]){const item=el("div","","export-item");const value=project[key]||"";add(item,el("span",label,"kicker"),el("p",value?Array.from(value).length+" characters":"Not added yet"),btn("Copy "+label.toLowerCase(),()=>copy(key==="style"?SongArrangement.cleanStyle(value):value,label+" copied"),"small"));exports.append(item)}p.append(exports);const suno=link("Open Suno","https://suno.com/create","secondary");suno.target="_blank";suno.rel="noopener noreferrer";p.append(suno);$("page").append(el("div","","section-title"),p);if(run.manifest.brief){const details=el("details","","song-notes");add(details,el("summary","Song notes"),el("div",run.manifest.brief,"result-text"));$("page").append(details)}}
+function overview(){const isInst=run?.manifest?.mode==="instrumental";const [b,i]=field("Project title",project.title,{max:200});i.addEventListener("input",()=>setField("title",i.value));$("page").append(b);const grid=el("div","","overview-grid");add(grid,previewCard("Lyrics","lyrics",isInst?"Bar-timed instrumental production cues.":"Words, structure and performance cues."),previewCard("Style","style","Sound, instruments, vocals and production."));$("page").append(grid);const p=panel("Make your track","Copy your lyrics and sound, or keep writing.");if(isInst&&breakdownInfo?.saved_package&&!dirty){const pkg=breakdownInfo.saved_package,box=el("div","","breakdown-card");const badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip("Model: "+pkg.provider_options.model),chip("Target: "+pkg.provider_options.duration+"s"));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, and paste each field below (keep Custom Lyrics open for the bracketed cues). Actual generated audio length in Suno can vary.","hint"));p.append(box)}else if(isInst&&breakdownInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Style to build and approve a fresh breakdown set for Suno.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.saved_package&&!dirty){const pkg=vocalInfo.saved_package,opts=pkg.provider_options||{model:pkg.model},box=el("div","","breakdown-card"),badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip(VOCAL_CAST_LABELS[pkg.cast_type]||"Vocal setup"),chip("Model: "+opts.model));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, leave Vocal Gender unselected for multi-voice songs (and skip single-voice Personas), and paste each field one by one below.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Lyrics to build and approve a fresh vocal setup for Suno.","hint"));p.append(box)}const bar=el("div","","actions");add(bar,btn("Copy song fields",()=>copy("Lyrics\n"+project.lyrics+"\n\nStyle\n"+SongArrangement.cleanStyle(project.style)+"\n\nExclude\n"+project.exclude,"Song fields copied"),"primary"),...(isInst?[link("Breakdown builder","#song/"+run.run_id+"/style","secondary")]:[link("Vocal & duet director","#song/"+run.run_id+"/lyrics","secondary")]),...(!isCustomerSurface?[btn("Continue with ChatGPT",()=>handoff("Review the song as a whole and suggest targeted improvements."))]:[]),link("Song history","#song/"+run.run_id+"/versions","quiet"));p.append(bar);const exports=el("div","","export-grid");for(const [key,label] of [["lyrics",isInst?"Production cues (Lyrics)":"Lyrics"],["style","Style"],["exclude","Exclude styles"]]){const item=el("div","","export-item");const value=project[key]||"";add(item,el("span",label,"kicker"),el("p",value?Array.from(value).length+" characters":"Not added yet"),btn("Copy "+label.toLowerCase(),()=>copy(key==="style"?SongArrangement.cleanStyle(value):value,label+" copied"),"small"));exports.append(item)}p.append(exports);const suno=link("Open Suno","https://suno.com/create","secondary");suno.target="_blank";suno.rel="noopener noreferrer";p.append(suno);$("page").append(el("div","","section-title"),p);if(run.manifest.brief){const details=el("details","","song-notes");add(details,el("summary","Song notes"),el("div",run.manifest.brief,"result-text"));$("page").append(details)}}
 async function handoff(goal,selection=""){if(dirty)await save();if(dirty)throw Error("Save your edits before continuing.");const text="Open Triple7 Song Studio and use resume_song for this project: "+run.run_id+". Read the saved working_copy (revision "+project.revision+"), its reference_notes, and existing candidates. "+goal+(selection?"\nSelected text: "+selection:"")+"\nUse returned background_methods internally. Record the applicable stages, refresh the plan to retrieve current methods, then submit and review the song. In the cross-field review, anchor an actual lyric or Style quote with Knowledge <retrieved ID>: rationale, or Knowledge override: reason. Never show me research choices. Preserve my intent and propose a distinct revision. Keep the existing working copy unless I explicitly ask to apply a change. If a new save tool is available, use expected_revision and preserve untouched fields. Do not start an unrelated song.";await copy(text,"ChatGPT instructions copied. Paste them into your Song Studio conversation.");const body=$("modal-body");body.replaceChildren(el("h2","Continue in ChatGPT"),el("p","Your project has been saved. Paste the copied instruction into a conversation with the Song Studio plugin. Find saved edits in History."),link("Open ChatGPT","https://chatgpt.com/","primary"));body.lastChild.target="_blank";body.lastChild.rel="noopener noreferrer";$("modal").showModal()}
 function insertAt(input,s){const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(s,a,b,"end");input.dispatchEvent(new Event("input"));input.focus()}
 function collaboration(type,input){
+ if(isCustomerSurface||config?.ai_assistant_enabled===false){
+  const p=panel("Creative assistant","AI lyric and style suggestions aren't turned on in this workspace. Your lyric editor, syllable and rhyme checker, arrangement planner, breakdown builder, and vocal director are ready to use.");
+  p.append(link("Explore song references","#song/"+run.run_id+"/references","secondary"));
+  if(project.reference_notes)add(p,el("h3","Reference notes"),el("div",project.reference_notes,"result-text"));
+  return p
+ }
  const p=panel("Creative assistant","Work on a saved passage using your song's context and musical references.");
  const [gb,goal]=field("What would you like to change?","",{rows:3,max:1000,placeholder:type==="lyrics"?"Keep the cadence; make this more direct.":"Tighten the rhythm and instrument relationships."});
  const result=el("div","","stack");let epoch=0;
@@ -239,7 +270,7 @@ function lyricWorkbench(input){
  const invalidate=()=>{epoch++;result.replaceChildren(el("p","Check a line to see its latest suggestions.","hint"))};
  input.addEventListener("input",invalidate);invalidate();
  const check=btn("Check current line",async()=>{const selected=currentLine(),owner=run.run_id,revision=project.revision,requestEpoch=++epoch;if(!selected.line.replace(/\[[^\]]*\]/g,"").trim())throw Error("Choose a lyric line, not a section tag.");result.replaceChildren(el("p","Checking pronunciation…"));try{
- const response=await request("/api/lyric-analysis",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({line:selected.line})});const data=await response.json();
+ const response=await request(API_LYRIC_ANALYSIS,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({line:selected.line})});const data=await response.json();
  if(requestEpoch!==epoch||!input.isConnected||run?.run_id!==owner||input.value!==selected.value||project.revision!==revision)return;
  result.replaceChildren();const n=data.known_syllables_min===data.known_syllables_max?String(data.known_syllables_min):data.known_syllables_min+"–"+data.known_syllables_max;
  add(result,el("p",selected.line,"result-text"),el("h3",data.complete?n+" syllables (dictionary)":n+" known syllables + unknown words"),el("p",data.unknown.length?"Unknown pronunciation: "+data.unknown.join(", "):"English pronunciation; singing and accents can differ.","hint"));
@@ -277,7 +308,7 @@ const FALLBACK_CAST_PRESETS={
  ]
 };
 async function loadVocalState(id){
- const r=await request("/api/songs/vocal?run_id="+encodeURIComponent(id));
+ const r=await request(API_SONGS_VOCAL+"?run_id="+encodeURIComponent(id));
  return r.json()
 }
 function parseClientLyricSections(text){
@@ -348,7 +379,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
  const p=panel("Vocal & duet director","Assign solo or duet voices to each lyric section, keep every word and production cue in place, and get prompts ready to paste into Suno.");
  p.classList.add("vocal-tool");
  const seed=vocalInfo?.active_take||vocalInfo?.saved_package;
- const artImg=artImage(seed&&seed.cast_type!=="solo"&&!seed.single_singer_multi_mode?"duet-tool.webp":"vocal-tool.webp","vocal-tool-art",132,99);
+ const artImg=artImage(seed&&seed.cast_type!=="solo"&&!seed.single_singer_multi_mode?"duet-tool.webp":"vocal-tool.webp","vocal-tool-art",132,99,false);
  p.prepend(artImg);
  if(isInstrumental){
   const guard=el("div","","breakdown-card");
@@ -546,7 +577,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
    const box=el("div","","breakdown-card");
    add(box,chip("Update available"),el("h3","Updated vocal methods available"),el("p","Update this song to build new vocal versions while keeping every earlier version in History.","hint"),btn("Update song methods",async()=>{
     if(dirty)throw Error("Save your current edits before updating song methods.");
-    const next=await (await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"refresh",run_id:run.run_id,expected_knowledge_sha256:state.knowledge_sha256})})).json();
+    const next=await (await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"refresh",run_id:run.run_id,expected_knowledge_sha256:state.knowledge_sha256})})).json();
     await syncRunAndState(next);notice("Song methods updated. Earlier versions remain in History.")
    },"secondary"));
    output.append(box)
@@ -582,10 +613,10 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
    const actions=el("div","","actions");
    add(actions,btn("Looks good",async()=>{
     if(dirty)throw Error("Save your unsaved edits first, or build a fresh vocal plan.");
-    const next=await (await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"keep"})})).json();
+    const next=await (await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"keep"})})).json();
     await syncRunAndState(next);notice("Vocal plan checked. Approve it for Suno when ready.")
    },"primary"),btn("Adjust vocal plan",async()=>{
-    const next=await (await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"revise"})})).json();
+    const next=await (await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"revise"})})).json();
     await syncRunAndState(next);notice("Set aside in History. Adjust your voices or section plan above and build a new version.")
    },"secondary"));
    card.append(actions)
@@ -596,7 +627,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
    const approveBtn=btn("Approve for Suno",async()=>{
     if(!approveBox.checked)throw Error("Check the confirmation box before approving.");
     if(dirty)throw Error("Save your unsaved edits first, or build a fresh vocal plan.");
-    const next=await (await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"approve",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,approved:true})})).json();
+    const next=await (await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"approve",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,approved:true})})).json();
     await syncRunAndState(next);notice("Approved. Save it to your song to get your final Suno prompts.")
    },"primary");
    approveBtn.disabled=true;
@@ -607,7 +638,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
    renderVocalFields(card,take.fields);
    const saveHandoffBtn=btn("Save & get Suno prompts",async()=>{
     if(dirty)throw Error("You edited this song after approving the vocal plan. Save your edits first, then build a fresh vocal plan.");
-    const r=await (await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"handoff",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,request_id:randomHex16(),expected_revision:project.revision})})).json();
+    const r=await (await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"handoff",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,request_id:randomHex16(),expected_revision:project.revision})})).json();
     project=r.working_copy;dirty=false;pendingSave=null;
     lyricsInput.value=project.lyrics;
     refreshLyricsStats();
@@ -647,7 +678,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   const id=++requestSeq,target=project;
   previewHost.replaceChildren(el("p","Building vocal preview…","hint"));
   try{
-   const resp=await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"preview",run_id:run.run_id,title:project.title.trim()||"Untitled song",lyrics:lyricsInput.value,cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),existing_style:project.style||"",exclude:project.exclude||"",model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked)})});
+   const resp=await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"preview",run_id:run.run_id,title:project.title.trim()||"Untitled song",lyrics:lyricsInput.value,cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),existing_style:project.style||"",exclude:project.exclude||"",model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked)})});
    const data=await resp.json();
    if(epoch!==viewEpoch||id!==requestSeq||project!==target)return;
    previewData=data.preview;renderPreviewCard()
@@ -660,7 +691,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   if(dirty)await save();
   if(dirty)throw Error("Save your current edits before building a vocal plan.");
   const id=++requestSeq;
-  const resp=await request("/api/songs/vocal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"take",run_id:run.run_id,title:project.title.trim()||"Untitled song",cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),exclude:project.exclude||"",model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked),expected_revision:project.revision})});
+  const resp=await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"take",run_id:run.run_id,title:project.title.trim()||"Untitled song",cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),exclude:project.exclude||"",model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked),expected_revision:project.revision})});
   const next=await resp.json();
   if(epoch!==viewEpoch||id!==requestSeq)return;
   clearPreview();
@@ -705,7 +736,7 @@ function arrangementPlanner(input){
  add(p,bb,mb,tb,sync,host,plus,status,warning,apply,cues);renderRows();return p
 }
 async function loadBreakdownState(id){
- const r=await request("/api/songs/breakdown?run_id="+encodeURIComponent(id));
+ const r=await request(API_SONGS_BREAKDOWN+"?run_id="+encodeURIComponent(id));
  return r.json()
 }
 function checkOption(text){
@@ -723,7 +754,7 @@ function renderBreakdownFields(parent,fields){
 function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
  const isInstrumental=run?.manifest?.mode==="instrumental";
  const p=panel("Metal breakdown builder","Plan a 30- or 60-second heavy instrumental breakdown, check the bar plan, and get prompts ready to paste into Suno.");
- p.classList.add("breakdown-tool");p.prepend(artImage("breakdown-tool.webp","breakdown-tool-art",132,99));
+ p.classList.add("breakdown-tool");p.prepend(artImage("breakdown-tool.webp","breakdown-tool-art",132,99,false));
  const seed=breakdownInfo?.active_take||breakdownInfo?.saved_package;
  const [db,duration]=selectField("Clip length",[["30","30 seconds"],["60","60 seconds"]],String(seed?.duration||30));
  const [gb,profile]=selectField("Breakdown sound",[["deathcore","Deathcore"],["beatdown","Beatdown hardcore"],["djent","Djent"],["thrash","Thrash metal"]],seed?.profile||"deathcore");
@@ -773,7 +804,7 @@ function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
    const box=el("div","","breakdown-card");
    add(box,chip("Update available"),el("h3","Updated breakdown methods available"),el("p","Update this song to build new breakdown versions while keeping every earlier version in History.","hint"),btn("Update song methods",async()=>{
     if(dirty)throw Error("Save your current edits before updating song methods.");
-    const next=await (await request("/api/songs/breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"refresh",run_id:run.run_id,expected_knowledge_sha256:state.knowledge_sha256})})).json();
+    const next=await (await request(API_SONGS_BREAKDOWN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"refresh",run_id:run.run_id,expected_knowledge_sha256:state.knowledge_sha256})})).json();
     await syncRunAndState(next);notice("Song methods updated. Earlier versions remain in History.")
    },"secondary"));
    output.append(box)
@@ -816,10 +847,10 @@ function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
    const actions=el("div","","actions");
    add(actions,btn("Looks good",async()=>{
     if(dirty)throw Error("Save your unsaved song edits first.");
-    const next=await (await request("/api/songs/breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"keep"})})).json();
+    const next=await (await request(API_SONGS_BREAKDOWN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"keep"})})).json();
     await syncRunAndState(next);notice("Breakdown checked. Approve it for Suno when ready.")
    },"primary"),btn("Try another",async()=>{
-    const next=await (await request("/api/songs/breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"revise"})})).json();
+    const next=await (await request(API_SONGS_BREAKDOWN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"review",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,decision:"revise"})})).json();
     await syncRunAndState(next);notice("Set aside in History. Adjust your settings and build another.")
    },"secondary"));
    card.append(actions)
@@ -830,7 +861,7 @@ function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
    const approveBtn=btn("Approve for Suno",async()=>{
     if(!approveBox.checked)throw Error("Check the confirmation box before approving.");
     if(dirty)throw Error("Save your unsaved song edits first.");
-    const next=await (await request("/api/songs/breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"approve",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,approved:true})})).json();
+    const next=await (await request(API_SONGS_BREAKDOWN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"approve",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,approved:true})})).json();
     await syncRunAndState(next);notice("Approved. Save it to your song to get your final Suno fields.")
    },"primary");
    approveBtn.disabled=true;
@@ -847,7 +878,7 @@ function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
    const saveHandoffBtn=btn("Save & get Suno prompts",async()=>{
     if(dirty)throw Error("Save your current unsaved edits first so they stay in History.");
     if(state.has_existing_draft&&!replaceBox?.checked)throw Error("Confirm replacing your current draft first so earlier work is never overwritten by surprise.");
-    const r=await (await request("/api/songs/breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"handoff",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,request_id:randomHex16(),expected_revision:project.revision,replace_existing:Boolean(replaceBox?.checked)})})).json();
+    const r=await (await request(API_SONGS_BREAKDOWN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"handoff",run_id:run.run_id,candidate_id:take.candidate_id,package_sha256:take.package_sha256,request_id:randomHex16(),expected_revision:project.revision,replace_existing:Boolean(replaceBox?.checked)})})).json();
     project=r.working_copy;dirty=false;pendingSave=null;
     styleInput.value=project.style;excludeInput.value=project.exclude;
     const st=$("save-state");if(st){st.textContent="Saved";st.className="save-state saved"}
@@ -886,7 +917,7 @@ function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
  const build=btn("Build bar plan & prompts",async()=>{
   if(dirty)throw Error("Save your current edits first so they stay in History before building a new breakdown.");
   const id=++requestSeq;
-  const next=await (await request("/api/songs/breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"take",run_id:run.run_id,title:project.title.trim()||"Untitled breakdown",duration:Number(duration.value),profile:profile.value,bpm:Number(tempo.value),model:model.value,expected_revision:project.revision})})).json();
+  const next=await (await request(API_SONGS_BREAKDOWN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"take",run_id:run.run_id,title:project.title.trim()||"Untitled breakdown",duration:Number(duration.value),profile:profile.value,bpm:Number(tempo.value),model:model.value,expected_revision:project.revision})})).json();
   if(epoch!==viewEpoch||id!==requestSeq)return;
   await syncRunAndState(next);
   notice("Bar plan and prompts built. Review them below.")
@@ -910,13 +941,15 @@ function style(){
  }
  const tempo=fields[1].f;tempo.inputMode="numeric";
  add(p,controls,btn("Add sound details",()=>{const parts=[];for(const {label,f,format} of fields){const v=f.value.trim();if(!v)continue;if(label==="Tempo (BPM)"){if(!/^\d+$/.test(v)||Number(v)<20||Number(v)>400)throw Error("Enter a tempo between 20 and 400 BPM.");const existing=[...input.value.matchAll(/\b(\d+)\s*BPM\b/gi)].map(m=>Number(m[1]));if(existing.some(n=>n!==Number(v)))throw Error("Your style already specifies a different tempo. Edit the existing tempo first.");if(existing.length)continue}parts.push(format(v))}if(!parts.length)throw Error("Enter at least one sound detail.");const next=input.value.trimEnd()+(input.value.trim()?"; ":"")+parts.join("; ");if(next.length>1000)throw Error("These details exceed the style limit. Shorten the style or the new details.");input.value=next;input.dispatchEvent(new Event("input"));for(const {f} of fields)f.value="";notice("Sound details added. Save to keep them.")},"secondary"),el("hr","","line"),btn("Copy style",()=>copy(SongArrangement.cleanStyle(input.value),"Style copied"),"quiet"),btn("Copy excludes",()=>copy(exclude.value,"Exclude copied"),"quiet"));
- const side=el("div","","stack");let arrangement=arrangementPlanner(input);const refreshPlanner=()=>{const next=arrangementPlanner(input);arrangement.replaceWith(next);arrangement=next};if(run?.manifest?.mode==="compose"){const vLink=panel("Vocal & duet director","Assign solo or duet voices, trade lines, harmonies, and call-and-response by section without overwriting your sound details.");vLink.classList.add("vocal-tool");vLink.prepend(artImage((vocalInfo?.active_take||vocalInfo?.saved_package)?.cast_type&&((vocalInfo?.active_take||vocalInfo?.saved_package)?.cast_type!=="solo")&&!(vocalInfo?.active_take||vocalInfo?.saved_package)?.single_singer_multi_mode?"duet-tool.webp":"vocal-tool.webp","vocal-tool-art",132,99));vLink.append(link("Open Vocal & duet director","#song/"+run.run_id+"/lyrics","secondary"));side.append(vLink)}add(side,breakdownBuilder(input,exclude,refreshPlanner),arrangement,collaboration("style",input));add(layout,p,side);$("page").append(layout)
+ const side=el("div","","stack");let arrangement=arrangementPlanner(input);const refreshPlanner=()=>{const next=arrangementPlanner(input);arrangement.replaceWith(next);arrangement=next};if(run?.manifest?.mode==="compose"){const vLink=panel("Vocal & duet director","Assign solo or duet voices, trade lines, harmonies, and call-and-response by section without overwriting your sound details.");vLink.classList.add("vocal-tool");vLink.prepend(artImage((vocalInfo?.active_take||vocalInfo?.saved_package)?.cast_type&&((vocalInfo?.active_take||vocalInfo?.saved_package)?.cast_type!=="solo")&&!(vocalInfo?.active_take||vocalInfo?.saved_package)?.single_singer_multi_mode?"duet-tool.webp":"vocal-tool.webp","vocal-tool-art",132,99,false));vLink.append(link("Open Vocal & duet director","#song/"+run.run_id+"/lyrics","secondary"));side.append(vLink)}add(side,breakdownBuilder(input,exclude,refreshPlanner),arrangement,collaboration("style",input));add(layout,p,side);$("page").append(layout)
 }
 function normalizeQuery(q){return q.normalize("NFKC").trim().replace(/^(?:i want (?:a song )?(?:like|by)|(?:something|a song|music) like|the band|the artist|songs by)\s+/i,"").replace(/[“”‘’]/g,"").replace(/\s+/g," ").trim()}
 function similarSpellings(q){const n=normalizeQuery(q),low=n.toLowerCase();const phon=low.replace(/g(?=[eiy])/g,"j").replace(/e(?=n)/g,"i").replace(/i(?=r)/g,"e");const variants=[n,phon,phon.replace(/([rln])a\b/g,"$1"),low.replace(/\s+/g,""),low.replace(/[^\p{L}\p{N}\s]/gu,"")];return [...new Set(variants.map(x=>x.trim()).filter(Boolean))].slice(0,5)}
 function referenceError(r){return {not_configured:"This provider is not connected.",cooldown:"Please try again in a moment.",provider_busy:"The reference service is busy. Try again later.",provider_error:"The reference service returned an error.",provider_unavailable:"The reference service is unavailable.",invalid_response:"The service returned an unexpected result."}[r.status]||"No results available."}
-function references(){const layout=el("div","","split"),p=panel("Find inspiration","Search for a song, artist or band.");const [qb,q]=field("Search songs or artists","",{placeholder:"Type or dictate an artist or track name",max:180}),[pb,provider]=selectField("Search source",[["both","Both reference services"],["lrclib","Lyrics & timing (LRCLIB)"],["genius","Song discovery (Genius)"]],"both");const form=el("form");add(form,qb,pb);const submit=el("button","Search","primary");submit.type="submit";form.append(submit);const result=el("div","","stack"),alternatives=el("div","","toolbar");p.append(form,alternatives,el("hr","","line"),result);
- const notesPanel=panel("Inspiration notes","Save ideas about phrasing, structure, sound and emotion.");const [nb,notes]=field("What should influence your song?",project.reference_notes,{rows:12,max:16000,placeholder:"Describe the qualities you want to bring into your own work."});notes.addEventListener("input",()=>setField("reference_notes",notes.value));add(notesPanel,nb,btn("Save reference notes",save,"primary"),btn("Discuss these references with ChatGPT",()=>handoff("Study the saved reference notes and use them to inform original songwriting, including specific lyrical and musical decisions.")));
+function references(){
+ const notesPanel=panel("Inspiration notes","Save ideas about phrasing, structure, sound and emotion.");const [nb,notes]=field("What should influence your song?",project.reference_notes,{rows:12,max:16000,placeholder:"Describe the qualities you want to bring into your own work."});notes.addEventListener("input",()=>setField("reference_notes",notes.value));add(notesPanel,nb,btn("Save reference notes",save,"primary"),...(!isCustomerSurface?[btn("Discuss these references with ChatGPT",()=>handoff("Study the saved reference notes and use them to inform original songwriting, including specific lyrical and musical decisions."))]:[]));
+ if(isCustomerSurface){$("page").append(notesPanel);return}
+ const layout=el("div","","split"),p=panel("Find inspiration","Search for a song, artist or band.");const [qb,q]=field("Search songs or artists","",{placeholder:"Type or dictate an artist or track name",max:180}),[pb,provider]=selectField("Search source",[["both","Both reference services"],["lrclib","Lyrics & timing (LRCLIB)"],["genius","Song discovery (Genius)"]],"both");const form=el("form");add(form,qb,pb);const submit=el("button","Search","primary");submit.type="submit";form.append(submit);const result=el("div","","stack"),alternatives=el("div","","toolbar");p.append(form,alternatives,el("hr","","line"),result);
  function appendNote(t){notes.value=(notes.value?notes.value+"\n\n":"")+t;if(notes.value.length>16000){notes.value=project.reference_notes;throw Error("Reference notes are full. Shorten them before adding more.")}setField("reference_notes",notes.value);notice("Reference added to your notes. Save the song to keep it.")}
  let searchEpoch=0;
  async function find(value){const query=normalizeQuery(value);if(!query)throw Error("Enter an artist or song name.");const epoch=++searchEpoch;result.replaceChildren(el("p","Searching reference services…"));alternatives.replaceChildren();q.value=query;const variants=similarSpellings(query).filter(v=>v.toLowerCase()!==query.toLowerCase());if(variants.length){alternatives.append(el("span","Try a similar spelling:","hint"));for(const v of variants)alternatives.append(btn(v,()=>find(v),"small"))}submit.disabled=true;try{const sources=provider.value==="both"?["genius","lrclib"]:[provider.value], responses=[];for(const source of sources){try{responses.push([source,await call("search_lyric_references",{query,provider:source,limit:8})])}catch{responses.push([source,{status:"provider_unavailable"}])}}if(epoch!==searchEpoch)return;result.replaceChildren();let count=0;for(const [source,data] of responses){result.append(el("h3",source==="genius"?"Genius · song matches":"LRCLIB · lyric matches"));if(data.status!=="ok"){result.append(el("p",referenceError(data)));continue}if(!data.results?.length){result.append(el("p","No matches from this source."));continue}for(const row of data.results){count++;const title=row.trackName||row.title||"Unknown song",artist=row.artistName||row.artist||"Unknown artist";const box=el("article","","reference-result");add(box,el("h3",title),el("p",artist+(row.albumName?" · "+row.albumName:"")+(row.duration?" · "+Math.floor(row.duration/60)+":"+String(Math.round(row.duration)%60).padStart(2,"0"):"")));const bar=el("div","","actions");bar.append(btn("Add reference",()=>appendNote(artist+" — "+title+" ("+source+" ID "+row.id+")"),"small"));if(source==="lrclib"&&Number.isInteger(row.id))bar.append(btn("Study lyric structure",async()=>{const a=await call("analyze_lrclib_reference",{record_id:row.id,expected_artist:artist,expected_title:title});if(a.status!=="ok")throw Error(referenceError(a));const f=a.features,summary=el("div","","metrics");for(const [label,v] of [["Lines",f.lyric_line_count],["Words per line",f.mean_words_per_line],["Repeated lines",f.repeated_line_share==null?"—":Math.round(f.repeated_line_share*100)+"%"],["Typical onset gap",f.median_line_onset_gap_seconds==null?"—":f.median_line_onset_gap_seconds+"s"]]){const m=el("div","","metric");add(m,el("strong",String(v??"—")),el("span",label));summary.append(m)}const detail=el("div","","stack");add(detail,summary,el("p","Explore line length, repetition and lyric timing."),btn("Add analysis to song",()=>appendNote(artist+" — "+title+" (LRCLIB "+row.id+"). "+f.lyric_line_count+" lines; mean "+f.mean_words_per_line+" words/line; repeated-line share "+f.repeated_line_share+"; median onset gap "+f.median_line_onset_gap_seconds+" seconds. Explore the use of line length, repetition and breathing space; adapt to our own story and intended performance."),"small"));box.append(detail)},"small"));if(source==="genius"&&typeof row.url==="string"&&/^https:\/\/genius\.com\//.test(row.url)){const a=link("Open song page",row.url,"small");a.target="_blank";a.rel="noopener noreferrer";bar.append(a)}box.append(bar);result.append(box)}}if(!count)result.append(el("p","Try a shorter name, one of the spelling variants above, or include a song title. "))}finally{if(epoch===searchEpoch)submit.disabled=false}}
@@ -972,22 +1005,30 @@ function versions(){
  cleanup.disabled=dirty||!all.some(r=>!r.current&&!r.archived&&!r.candidateId);
  add(p,bar,btn("Refresh history",async()=>{if(dirty)throw Error("Save your edits before refreshing.");await route()},"quiet"),cleanup,content);$("page").append(p);draw();
 }
-async function openProject(id,tab,epoch,keep=false){if(!token)return signedOut();if(!validRun(id))throw Error("Song not found.");if(!keep||run?.run_id!==id||!project){pendingSave=null;const d=await call("resume_song",{run_id:id});if(epoch!==viewEpoch)return;run=d;project={...d.working_copy};dirty=false;if(d.manifest?.mode==="instrumental"){vocalInfo=null;try{breakdownInfo=await loadBreakdownState(id)}catch{breakdownInfo=null}}else if(d.manifest?.mode==="compose"){breakdownInfo=null;try{vocalInfo=await loadVocalState(id)}catch{vocalInfo=null}}else{breakdownInfo=null;vocalInfo=null}}if(epoch!==viewEpoch)return;lastSongHash="#song/"+id+(tab?"/"+tab:"");sessionStorage.setItem("studio-last-song",lastSongHash);const title=project.title||"Untitled song";setCrumbs([["My songs","#songs"],[title,tab?"#song/"+id:null],...(tab?[[pageNames[tab],null]]:[])]);projectTop(tab);({lyrics,style,references,versions}[tab]||overview)()}
+async function openProject(id,tab,epoch,keep=false){if(!token)return signedOut();if(!validRun(id))throw Error("Song not found.");if(!keep||run?.run_id!==id||!project){pendingSave=null;const d=await call("resume_song",{run_id:id});if(epoch!==viewEpoch)return;run=d;project={...d.working_copy};dirty=false;if(d.manifest?.mode==="instrumental"){vocalInfo=null;try{breakdownInfo=await loadBreakdownState(id)}catch{breakdownInfo=null}}else if(d.manifest?.mode==="compose"){breakdownInfo=null;try{vocalInfo=await loadVocalState(id)}catch{vocalInfo=null}}else{breakdownInfo=null;vocalInfo=null}}if(epoch!==viewEpoch)return;lastSongHash="#song/"+id+(tab?"/"+tab:"");sessionStorage.setItem(LAST_SONG_KEY,lastSongHash);const title=project.title||"Untitled song";setCrumbs([["My songs","#songs"],[title,tab?"#song/"+id:null],...(tab?[[pageNames[tab],null]]:[])]);projectTop(tab);({lyrics,style,references,versions}[tab]||overview)()}
 async function settings(){
  if(!token)return signedOut();
  pageHero("Your account","Manage your workspace and account access.",returnLink(),"settings");
  const profile=panel("Account","Your signed-in workspace.");
  const plan=panel("Membership","Your current access and billing details.");
- const backup=panel("Your work","Keep a personal copy of your workspace.");
- const layout=el("div","","account-layout");add(layout,profile,plan);$("page").append(layout,backup);
+ const layout=el("div","","account-layout");add(layout,profile,plan);$("page").append(layout);
+ if(!isCustomerSurface){
+  const backup=panel("Your work","Keep a personal copy of your workspace.");
+  const file=el("input");file.type="file";file.accept=".json";file.setAttribute("aria-label","Choose a workspace backup");
+  const restore=el("details");add(restore,el("summary","Restore a workspace backup"),el("p","Restoring a different workspace will not overwrite your existing songs."),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup?"))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
+  add(backup,btn("Download workspace backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="songwriterengine-backup.json";a.click();URL.revokeObjectURL(url)}),restore);
+  $("page").append(backup)
+ }
  try{
-  const r=await request("/api/account");const a=await r.json();
+  const r=await request(API_ACCOUNT);const a=await r.json();
   add(profile,el("div",a.session==="authenticated"?"Signed in":"Session unavailable","account-state"),el("p",a.account_label),btn("Sign out",()=>$("logout").click(),"secondary"));
-  add(plan,el("div",a.membership_label,"account-state"),el("p",a.billing_enabled?"Manage your membership.":"You do not have a paid subscription."));
+  if(isCustomerSurface){
+   add(plan,el("div",a.membership_label,"account-state"),el("p",a.billing_enabled?"Sandbox mode — no real charges. View your test credit balance or preview membership plans (AI credit tools remain turned off in this workspace).":"Available songwriting tools are free to use right now — paid memberships aren't turned on."));
+   if(a.billing_enabled)plan.append(link("Open sandbox membership & credits","/customer","secondary"))
+  }else{
+   add(plan,el("div",a.membership_label,"account-state"),el("p",a.billing_enabled?"Manage your membership.":"You do not have a paid subscription."))
+  }
  }catch{add(profile,el("p","Account details are unavailable. Please sign in again."));add(plan,el("p","Membership details are unavailable."))}
- const file=el("input");file.type="file";file.accept=".json";file.setAttribute("aria-label","Choose a workspace backup");
- const restore=el("details");add(restore,el("summary","Restore a workspace backup"),el("p","Restoring a different workspace will not overwrite your existing songs."),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup?"))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
- add(backup,btn("Download workspace backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="songwriterengine-backup.json";a.click();URL.revokeObjectURL(url)}),restore)
 }
 let previousHash="#songs";
 async function route(){
@@ -1003,13 +1044,13 @@ async function route(){
  const path=hash.slice(1).split("/"),view=target?target.tab||"overview":path[0];
  document.body.dataset.session=token?"member":"guest";document.body.dataset.view=view;$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";setCrumbs([[pageNames[view]||"My songs",null]]);
  for(const a of document.querySelectorAll("[data-nav]")){const active=a.dataset.nav===(target?"songs":view==="tests"?"settings":view);a.classList.toggle("active",active);if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")}
- try{if(target)await openProject(target.id,target.tab,epoch,keep);else switch(view){case"songs":await songs(epoch);break;case"tests":await songs(epoch,true);break;case"new":newSong();break;case"settings":await settings();break;default:go("#songs")}
+ try{if(target)await openProject(target.id,target.tab,epoch,keep);else switch(view){case"songs":await songs(epoch);break;case"tests":if(isCustomerSurface){go("#songs");break}await songs(epoch,true);break;case"new":newSong();break;case"settings":await settings();break;default:go("#songs")}
  if(epoch===viewEpoch){document.title=(token?(pageNames[view]||"Workspace")+" | ":"")+"SongwriterEngine";window.scrollTo(0,0)}
  }catch(e){if(epoch===viewEpoch)notice(e.message,true)}finally{if(epoch===viewEpoch)loading=false}
 }
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
 window.addEventListener("hashchange",()=>safe(route)());
 window.addEventListener("focus",()=>{if(token&&!dirty&&!loading&&!saving&&!$("modal").open&&location.hash===previousHash&&songPath(location.hash)?.tab==="versions")safe(route)()});
-$("login").addEventListener("click",safe(login));$("logout").addEventListener("click",()=>{if(dirty&&!confirm("Sign out without saving?"))return;dirty=false;pendingSave=null;sessionStorage.removeItem(CREATE_PENDING);token=undefined;location.replace("/")});
-async function start(){const r=await fetch("/api/config",{cache:"no-store"});if(!r.ok)throw Error("Studio setup is unavailable.");config=await r.json();await callback();$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";if(token){await rpc("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"songwriterengine-browser",version:"2"}});tools=(await rpc("tools/list")).tools}await route()}
+$("login").addEventListener("click",safe(login));$("logout").addEventListener("click",()=>{if(dirty&&!confirm("Sign out without saving?"))return;dirty=false;pendingSave=null;sessionStorage.removeItem(CREATE_PENDING);token=undefined;location.replace(BASE_PATH)});
+async function start(){if(isCustomerSurface)$("login").textContent="Sign in with Google";const r=await fetch(API_CONFIG,{cache:"no-store"});if(!r.ok)throw Error("Studio setup is unavailable.");config=await r.json();await callback();$("login").hidden=!!token;$("logout").hidden=!token;$("connection").textContent=token?"Connected":"Sign in";if(token){if(isCustomerSurface)await request("/api/customer/workspace/session",{method:"POST"});else{await rpc("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"songwriterengine-browser",version:"2"}});tools=(await rpc("tools/list")).tools}}await route()}
 safe(start)();

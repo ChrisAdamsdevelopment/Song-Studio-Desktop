@@ -124,7 +124,7 @@ async def body_json(request):
         if len(data)>MAX_BYTES:raise ValueError("workspace exceeds import limit")
     return json.loads(data)
 
-def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None,customer_billing=None):
+def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None,customer_billing=None,customer_workspaces=None):
     if settings is None:
         try:settings=Settings.from_env()
         except ValueError:
@@ -425,10 +425,20 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
         if customer_auth is None or customer_billing.store.owner_hash!=s.owner or customer_billing.store.dsn==s.dsn:
             raise ValueError("Billing requires separate customer authentication and storage")
         customer_billing.initialize()
+    if customer_workspaces is None and customer_auth is not None and os.getenv("SONG_STUDIO_CUSTOMER_WORKSPACE_DSN","").strip():
+        from song_studio_customer_workspace import CustomerWorkspaces
+        customer_workspaces=CustomerWorkspaces(os.getenv("SONG_STUDIO_CUSTOMER_WORKSPACE_DSN","").strip(),s.owner,accounts=customer_accounts)
+    if customer_workspaces is not None:
+        if customer_auth is None or customer_workspaces.owner_hash!=s.owner or getattr(customer_workspaces,"dsn",None)==s.dsn:
+            raise ValueError("Customer workspaces require separate customer authentication and storage")
+        customer_workspaces.initialize()
     app=server.streamable_http_app()
     if customer_billing is not None:
         from song_studio_billing_http import billing_routes
         app.router.routes.extend(billing_routes(customer_billing,customer_verifier,secure_headers))
+    if customer_workspaces is not None:
+        from song_studio_customer_http import customer_workspace_routes
+        app.router.routes.extend(customer_workspace_routes(customer_workspaces,customer_verifier,customer_auth,s,secure_headers,billing_enabled=customer_billing is not None))
     matches=[i for i,r in enumerate(app.router.routes) if isinstance(r,Route) and r.path=="/mcp"]
     if len(matches)!=1:raise RuntimeError("MCP route not found")
     i=matches[0];r=app.router.routes[i]
