@@ -244,6 +244,44 @@ function arrangementPlanner(input){
  for(const f of [bpm,meter,target])f.addEventListener("input",refresh);
  add(p,bb,mb,tb,sync,host,plus,status,warning,apply,cues);renderRows();return p
 }
+function breakdownBuilder(styleInput,excludeInput,refreshPlanner){
+ const p=panel("Metal breakdown builder","Plan a heavy instrumental clip, then copy the prompts to your music generator.");
+ const [db,duration]=selectField("Clip length",[["30","30 seconds"],["60","60 seconds"]],"30");
+ const [gb,profile]=selectField("Breakdown sound",[["deathcore","Deathcore"],["beatdown","Beatdown hardcore"],["djent","Djent"],["thrash","Thrash metal"]],"deathcore");
+ const [tb,tempo]=selectField("Tempo (BPM)",["120","144","160","192"].map(v=>[v,v]),"160");
+ const output=el("div","","stack"),epoch=viewEpoch;
+ let requestId=0;
+ for(const f of [duration,profile,tempo])f.addEventListener("change",()=>{requestId++;output.replaceChildren()});
+ const build=btn("Build breakdown",async()=>{
+  const id=++requestId,target=project;
+  output.replaceChildren(el("p","Building your breakdown..."));
+  let result;
+  try{result=await call("build_instrumental_breakdown",{duration:Number(duration.value),profile:profile.value,bpm:Number(tempo.value)})}
+  catch(e){if(epoch===viewEpoch&&id===requestId)output.replaceChildren(el("p","Could not build the breakdown. Try again."));throw e}
+  if(epoch!==viewEpoch||id!==requestId||project!==target)return;
+  const pkg=result.package,plan=SongArrangement.parseNote(pkg.arrangement_note);
+  if(plan.target!==Number(duration.value)||plan.bpm!==Number(tempo.value)||Math.abs(plan.seconds-plan.target)>1e-6||SongArrangement.stale(pkg.lyrics,plan))throw Error("The breakdown plan could not be confirmed.");
+  output.replaceChildren(el("p",plan.target+" seconds planned · "+plan.bars+" bars. Generated audio may differ.","result-text"));
+  const sections=el("div","","stack");
+  for(const r of result.rows)sections.append(el("p",r.label+" · "+r.bars+" bars"));
+  add(output,sections);
+  for(const [label,key] of [["Style","style"],["Lyrics / production cues","lyrics"],["Exclusions","exclude"]]){
+   const preview=el("textarea");preview.readOnly=true;preview.rows=key==="lyrics"?7:4;preview.value=pkg[key];preview.setAttribute("aria-label",label);
+   add(output,el("h3",label),preview,btn("Copy "+label.toLowerCase(),()=>copy(pkg[key],label+" copied"),"quiet"));
+  }
+  const canApply=()=>!["lyrics","style","exclude","arrangement_note"].some(k=>String(project[k]||"").trim());
+  add(output,btn("Use in empty song",()=>{
+   if(epoch!==viewEpoch||id!==requestId||project!==target)return;
+   if(!canApply())throw Error("This song already has content. Copy the prompts or start a new song.");
+   for(const k of ["lyrics","style","exclude","arrangement_note"])setField(k,pkg[k]);
+   styleInput.value=pkg.style;excludeInput.value=pkg.exclude;
+   styleInput.dispatchEvent(new Event("input"));excludeInput.dispatchEvent(new Event("input"));
+   refreshPlanner();notice("Breakdown added. Save your song to keep it.");
+   output.replaceChildren(el("p","Breakdown added to your song."));
+  }),el("p","For an existing song, copy individual prompts instead. No audio is generated here.","hint"));
+ },"primary");
+ add(p,db,gb,tb,build,output);return p
+}
 function style(){
  const layout=el("div","","split"),p=panel("Shape your sound","Genre, rhythm, instruments, vocals and production.");
  const [b,input]=field("Style",project.style,{rows:10,cls:"style-editor",max:1000,placeholder:"Genre, pulse, instruments, vocal character, dynamics and production…"});
@@ -256,7 +294,7 @@ function style(){
  }
  const tempo=fields[1].f;tempo.inputMode="numeric";
  add(p,controls,btn("Add sound details",()=>{const parts=[];for(const {label,f,format} of fields){const v=f.value.trim();if(!v)continue;if(label==="Tempo (BPM)"){if(!/^\d+$/.test(v)||Number(v)<20||Number(v)>400)throw Error("Enter a tempo between 20 and 400 BPM.");const existing=[...input.value.matchAll(/\b(\d+)\s*BPM\b/gi)].map(m=>Number(m[1]));if(existing.some(n=>n!==Number(v)))throw Error("Your style already specifies a different tempo. Edit the existing tempo first.");if(existing.length)continue}parts.push(format(v))}if(!parts.length)throw Error("Enter at least one sound detail.");const next=input.value.trimEnd()+(input.value.trim()?"; ":"")+parts.join("; ");if(next.length>1000)throw Error("These details exceed the style limit. Shorten the style or the new details.");input.value=next;input.dispatchEvent(new Event("input"));for(const {f} of fields)f.value="";notice("Sound details added. Save to keep them.")},"secondary"),el("hr","","line"),btn("Copy style",()=>copy(SongArrangement.cleanStyle(input.value),"Style copied"),"quiet"),btn("Copy excludes",()=>copy(exclude.value,"Exclude copied"),"quiet"));
- const side=el("div","","stack");add(side,arrangementPlanner(input),collaboration("style",input));add(layout,p,side);$("page").append(layout)
+ const side=el("div","","stack");let arrangement=arrangementPlanner(input);const refreshPlanner=()=>{const next=arrangementPlanner(input);arrangement.replaceWith(next);arrangement=next};add(side,breakdownBuilder(input,exclude,refreshPlanner),arrangement,collaboration("style",input));add(layout,p,side);$("page").append(layout)
 }
 function normalizeQuery(q){return q.normalize("NFKC").trim().replace(/^(?:i want (?:a song )?(?:like|by)|(?:something|a song|music) like|the band|the artist|songs by)\s+/i,"").replace(/[“”‘’]/g,"").replace(/\s+/g," ").trim()}
 function similarSpellings(q){const n=normalizeQuery(q),low=n.toLowerCase();const phon=low.replace(/g(?=[eiy])/g,"j").replace(/e(?=n)/g,"i").replace(/i(?=r)/g,"e");const variants=[n,phon,phon.replace(/([rln])a\b/g,"$1"),low.replace(/\s+/g,""),low.replace(/[^\p{L}\p{N}\s]/gu,"")];return [...new Set(variants.map(x=>x.trim()).filter(Boolean))].slice(0,5)}

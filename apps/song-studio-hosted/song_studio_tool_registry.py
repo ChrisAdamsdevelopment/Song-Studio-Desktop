@@ -28,6 +28,13 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         """Get current schemas, applicable stages, modes and review topics."""
         return workflow_contract()
     @tool
+    def build_instrumental_breakdown(duration:int=30,profile:str="deathcore",bpm:int=160)->dict:
+        """Build and validate a short instrumental metal breakdown package. No song mutation, audio generation or provider call. Duration is a musical plan, not audio verification."""
+        from song_studio_breakdown import build_breakdown,verify_breakdown
+        result=build_breakdown(duration,profile,bpm)
+        if not verify_breakdown(result):raise RuntimeError("Breakdown package validation failed")
+        return result
+    @tool
     def start_song(brief:str,mode:str="compose",source:str="",protected:list[str]|None=None,ratio:float|None=None,tolerance:float=.03,forbidden:list[str]|None=None,editable_lines:list[int]|None=None,compression_metric:str="words",revision_mode:str|None=None)->dict:
         """Create song intent and automatically retrieve applicable music methods. Use returned background_methods internally, never ask creator to choose research."""
         return studio.start(brief,mode,source,protected,ratio,tolerance,forbidden,editable_lines,compression_metric,revision_mode)
