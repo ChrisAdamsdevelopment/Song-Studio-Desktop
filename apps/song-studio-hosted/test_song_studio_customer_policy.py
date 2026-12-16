@@ -16,7 +16,7 @@ class CustomerPolicyTests(unittest.TestCase):
         self.b=self.verifier.verify(self.token(sub="google-oauth2|second"))
         self.account=BillingAccount(self.a.account_id,"cus_fixture")
         self.cfg=BillingConfig("https://studio.example.net","price_fixture","bpc_fixture")
-        self.price={"id":"price_fixture","livemode":False,"currency":"usd","unit_amount":799,"recurring":{"interval":"month","interval_count":1}}
+        self.price={"id":"price_fixture","livemode":False,"currency":"usd","unit_amount":999,"recurring":{"interval":"month","interval_count":1}}
     def token(self,**changes):
         now=int(time.time())
         claims={"sub":"google-oauth2|first","iss":self.auth.issuer,"aud":self.auth.audience,"azp":self.auth.client_id,"scope":CUSTOMER_SCOPE,"iat":now,"exp":now+300,"email":"same@example.net"}
@@ -35,7 +35,7 @@ class CustomerPolicyTests(unittest.TestCase):
         p=checkout_parameters(self.a,self.account,self.cfg)
         self.assertEqual(p["mode"],"subscription")
         self.assertEqual(p["line_items"],[{"price":"price_fixture","quantity":1}])
-        self.assertEqual(p["subscription_data"]["trial_period_days"],5)
+        self.assertEqual(p["subscription_data"]["trial_period_days"],1)
         self.assertTrue(p["allow_promotion_codes"])
         self.assertEqual(p["customer"],"cus_fixture")
         self.assertNotIn("trial_period_days",checkout_parameters(self.a,replace(self.account,trial_used=True),self.cfg)["subscription_data"])

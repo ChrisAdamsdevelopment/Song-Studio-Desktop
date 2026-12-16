@@ -21,7 +21,7 @@ class AccountHTTP(unittest.TestCase):
         owner=token("google-oauth2|owner",s.resource,s.client_id,"song:studio")
         with TestClient(create_app(s,Memory(),v),base_url=s.origin) as c:
             conf=c.get("/api/config")
-            self.assertEqual(conf.json()["membership"],{"price_cents":799,"currency":"usd","interval":"month","trial_days":5,"available":False})
+            self.assertEqual(conf.json()["membership"],{"price_cents":999,"currency":"usd","interval":"month","trial_days":1,"available":False})
             self.assertEqual(conf.headers["Cache-Control"],"no-store")
             self.assertEqual(c.get("/api/account").status_code,401)
             h={"Authorization":"Bearer "+customer,"X-Workspace":s.owner}

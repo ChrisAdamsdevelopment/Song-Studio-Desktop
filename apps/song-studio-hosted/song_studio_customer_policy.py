@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 import jwt
 
-PRICE_CENTS=799
+PRICE_CENTS=999
 CURRENCY="usd"
-TRIAL_DAYS=5
+TRIAL_DAYS=1
 CUSTOMER_SCOPE="song:customer"
 ID=re.compile(r"^[a-f0-9]{64}$")
 def require_https_origin(value):
@@ -40,6 +40,8 @@ class CustomerVerifier:
             h=jwt.get_unverified_header(token)
             if h.get("alg") not in ("RS256","ES256") or not isinstance(h.get("kid"),str) or not 1<=len(h["kid"])<=200 or any(k in h for k in ("jku","jwk","x5u","x5c")):raise ValueError()
             v=jwt.decode(token,self.keys.get_signing_key_from_jwt(token).key,algorithms=["RS256","ES256"],issuer=c.issuer.rstrip("/")+"/",audience=c.audience,options={"require":["exp","iat","iss","aud","sub"]},leeway=10)
+            audiences=v["aud"] if isinstance(v["aud"],list) else [v["aud"]]
+            if c.owner_audience in audiences:raise ValueError()
             sub=v["sub"]
             if not isinstance(sub,str) or not sub.startswith("google-oauth2|") or not 1<=len(sub.split("|",1)[1])<=200:raise ValueError()
             if v.get("azp")!=c.client_id or not isinstance(v.get("scope"),str) or CUSTOMER_SCOPE not in v["scope"].split():raise ValueError()

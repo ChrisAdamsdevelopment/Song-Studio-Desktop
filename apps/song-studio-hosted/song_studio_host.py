@@ -120,7 +120,7 @@ async def body_json(request):
         if len(data)>MAX_BYTES:raise ValueError("workspace exceeds import limit")
     return json.loads(data)
 
-def create_app(settings=None,workspace=None,verifier=None):
+def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None):
     if settings is None:
         try:settings=Settings.from_env()
         except ValueError:
@@ -129,6 +129,16 @@ def create_app(settings=None,workspace=None,verifier=None):
             async def health(request):return JSONResponse({"status":"setup_required"})
             return Starlette(routes=[Route("/healthz",health),Route("/{path:path}",pending,methods=["GET","POST","DELETE","OPTIONS"])])
     s=settings;ws=workspace or Workspace(s.dsn,s.owner);v=verifier or OwnerVerifier(s)
+    from song_studio_customer_policy import CustomerAuth,CustomerVerifier,CUSTOMER_SCOPE
+    from song_studio_customer_accounts import CustomerAccounts
+    # Opt-in staging only. Existing owner OAuth/MCP remains separate.
+    if customer_auth is None and os.getenv("SONG_STUDIO_CUSTOMER_REGISTRATION")=="staging":
+        customer_auth=CustomerAuth(s.issuer,os.getenv("SONG_STUDIO_CUSTOMER_AUDIENCE",""),os.getenv("SONG_STUDIO_CUSTOMER_CLIENT_ID",""),s.resource,s.owner)
+    if customer_auth is not None:
+        if (customer_auth.issuer.rstrip("/")!=s.issuer.rstrip("/") or customer_auth.owner_audience!=s.resource or customer_auth.owner_hash!=s.owner or customer_auth.client_id==s.client_id):
+            raise ValueError("Customer registration must use separate client and audience")
+        customer_verifier=customer_verifier or CustomerVerifier(customer_auth)
+        customer_accounts=customer_accounts or CustomerAccounts(s.dsn,s.owner)
     server=FastMCP("Triple7 Song Studio",token_verifier=v,auth=AuthSettings(issuer_url=AnyHttpUrl(s.issuer),resource_server_url=AnyHttpUrl(s.resource),required_scopes=[SCOPE]),stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=list(s.allowed_hosts),allowed_origins=list(s.web_origins)))
     def authorize():
         token=get_access_token()
@@ -236,6 +246,35 @@ def create_app(settings=None,workspace=None,verifier=None):
         header=request.headers.get("authorization","")
         if not header.startswith("Bearer "):raise PermissionError("OAuth required")
         return v.verify(header[7:])
+    @server.custom_route("/customer",methods=["GET"])
+    async def customer_page(request):
+        if customer_auth is None:return secure_headers(PlainTextResponse("Not found",status_code=404))
+        response=FileResponse(HERE/"song_studio_customer.html",media_type="text/html")
+        response.headers["Content-Security-Policy"]="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' "+s.issuer.rstrip("/")+"; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        return secure_headers(response)
+    @server.custom_route("/customer.js",methods=["GET"])
+    async def customer_js(request):
+        if customer_auth is None:return secure_headers(PlainTextResponse("Not found",status_code=404))
+        return secure_headers(FileResponse(HERE/"song_studio_customer.js",media_type="application/javascript"))
+    @server.custom_route("/api/customer/config",methods=["GET"])
+    async def customer_config(request):
+        if customer_auth is None:return secure_headers(JSONResponse({"error":"not found"},status_code=404))
+        return secure_headers(JSONResponse({"issuer":s.issuer,"client_id":customer_auth.client_id,"audience":customer_auth.audience,"scope":"openid "+CUSTOMER_SCOPE}))
+    @server.custom_route("/api/customer/register",methods=["POST"])
+    async def customer_register(request):
+        if customer_auth is None:return secure_headers(JSONResponse({"error":"not found"},status_code=404))
+        try:
+            header=request.headers.get("authorization","")
+            if not header.startswith("Bearer "):raise PermissionError()
+            principal=await run_in_threadpool(customer_verifier.verify,header[7:])
+            # No client-selected subject, workspace, role or billing state.
+            if request.query_params:return secure_headers(JSONResponse({"error":"invalid registration request"},status_code=400))
+            async for chunk in request.stream():
+                if chunk:return secure_headers(JSONResponse({"error":"invalid registration request"},status_code=400))
+            account=await run_in_threadpool(customer_accounts.register,principal)
+            return secure_headers(JSONResponse({"session":"authenticated","created":account.created,"billing_enabled":False}))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except Exception:return secure_headers(JSONResponse({"error":"account unavailable"},status_code=503))
     @server.custom_route("/api/account",methods=["GET"])
     async def account(request):
         try:
