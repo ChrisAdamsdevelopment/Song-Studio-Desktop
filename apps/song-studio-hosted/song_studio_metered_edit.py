@@ -12,6 +12,7 @@ from song_studio_assistant import snapshot,suggest,CONFIRM
 from song_studio_provider import ProviderFailure
 from song_studio_unit_economics import ModelRate,estimate_attempt
 from song_studio_credit_ledger import CreditLedger
+import song_studio_dispatch_budget as dispatch_budget
 from song_studio_customer_workspace import CustomerWorkspaces
 
 SCHEMA="""CREATE TABLE IF NOT EXISTS swe_metered_edit_result(
@@ -28,9 +29,11 @@ HEX32=re.compile(r"^[a-f0-9]{32}$")
 class EditPolicy:
     rate:ModelRate
     credit_cost:int=1
+    budget:dispatch_budget.DispatchBudget=dispatch_budget.DispatchBudget()
     def __post_init__(self):
         if not isinstance(self.rate,ModelRate) or self.rate.provider!="fixture" or type(self.credit_cost) is not int or not 1<=self.credit_cost<=100:
             raise ValueError("Explicit synthetic provider rate required")
+        dispatch_budget.envelope(self.budget,self.rate)
 
 def validate_request(payload):
     if not isinstance(payload,dict) or set(payload)!=KEYS:raise ValueError("Invalid edit request")
@@ -59,6 +62,7 @@ class MeteredEdit:
         with psycopg.connect(self.ledger.dsn,connect_timeout=5) as c:
             c.execute("SELECT pg_advisory_xact_lock(hashtextextended('swe:metered-edit:v1',0))")
             c.execute(SCHEMA)
+        dispatch_budget.initialize(self.ledger)
 
     def _lookup(self,p,op,fingerprint):
         with self.ledger._transaction(p) as (c,a):
@@ -108,10 +112,12 @@ class MeteredEdit:
         calls=0
         provider=self.provider
         rate=self.policy.rate
+        ledger,budget=self.ledger,self.policy.budget
         class Capture:
             def complete(self,model,system,context,*,max_tokens):
                 nonlocal calls
                 if calls or model!=rate.model or max_tokens!=768:raise RuntimeError("Dispatch contract violated")
+                dispatch_budget.authorize(ledger,p,op,budget,rate,system,context,max_tokens)
                 calls+=1
                 try:
                     result,receipt=provider.complete(model,system,context,max_tokens=max_tokens)
