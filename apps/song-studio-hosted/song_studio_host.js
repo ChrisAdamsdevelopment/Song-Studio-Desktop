@@ -102,16 +102,20 @@ function pageHero(title,desc,action,view){const h=heading(title,desc,action);h.c
 function signedOut(){
  document.body.dataset.session="guest";
  const root=el("section","","launch-welcome"),hero=el("div","","launch-hero"),intro=el("div","","launch-intro");
- add(intro,el("span","SONGWRITING FOR SUNO & UDIO","kicker"),el("h1","Build your song before you hit Generate."),el("p","Write and revise lyrics, check how the words fit, and build a detailed music prompt you can take to Suno or Udio."),btn(isCustomerSurface?"Sign in with Google":"Sign in",login,"primary launch-cta"));
+ add(intro,el("span","SONGWRITING FOR SUNO & UDIO","kicker"),el("h1","Write for the performance."),el("p","Plan the words, voices, rhythm and sound together. Build lyrics, vocal directions and style prompts you can take to Suno or Udio."),btn(isCustomerSurface?"Sign in with Google":"Sign in",login,"primary launch-cta"));
  const canvas=el("div","","launch-canvas");
- const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Start with an idea."),el("p","Start with your own lyrics, or describe what you want the song to be about."));
+ const lyric=el("div","","launch-canvas-body");add(lyric,el("span","LYRIC EDITOR","kicker"),el("h3","Bring your own lyrics, or start a new song."),el("p","Start with your own lyrics, check rhymes and syllables, and organize verses, hooks and vocal cues."));
 
- const sound=el("div","","launch-canvas-sound");add(sound,el("span","MUSICAL DIRECTION","kicker"),el("p","Choose the genre, tempo, instruments and type of vocals you want."));
+ const sound=el("div","","launch-canvas-sound");add(sound,el("span","MUSICAL DIRECTION","kicker"),el("p","Set genre, tempo, instruments and voice characteristics. Assign vocals to sections and plan the arrangement."));
  add(canvas,artImage("hero.webp","launch-art",800,600,false),lyric,sound);add(hero,intro,canvas);root.append(hero);
  const band=el("div","","launch-benefits");
  for(const [num,n,d] of [["01","Fix the line, not the whole song","Select a lyric and ask for another version. Check rhymes and syllables when the words are not fitting the music."],["02","Build a prompt for the sound you want","Choose the tempo, instruments and vocals. Plan your song length, then copy your style prompt into your music generator."],["03","Pick up where you left off","Save your lyrics and music prompts together. Compare earlier versions, bring back a line you liked and keep working without starting over."]]){
   const c=el("article","","launch-benefit");add(c,artImage(({"01":"lyrics-tool.webp","02":"sound-tool.webp","03":"history-tool.webp"})[num],"benefit-art",160,120),el("span",num,"launch-number"),el("h2",n),el("p",d));band.append(c)
  }root.append(band);
+ const guide=el("section","","launch-tool-guide");add(guide,el("span","CREATIVE TOOLS","kicker"),el("h2","Start with the part of the song you want to work on."));
+ const items=el("div","","launch-tool-list");
+ for(const t of creativeTools()){const item=el("article","","launch-tool");add(item,studioIcon(t.icon),el("h3",t.title),el("p",t.detail));items.append(item)}
+ add(guide,items,el("p","SongwriterEngine prepares your songwriting and production instructions. Paste the finished fields into your music generator to hear the result.","hint"));root.append(guide);
  const offer=el("section","","launch-offer"),left=el("div"),right=el("div","","launch-price");
  add(left,el("span","MEMBERSHIP","kicker"),el("h2","One workspace for your songs."));
  const terms=config?.membership;
@@ -121,15 +125,24 @@ function signedOut(){
  $("page").append(root)
 }
 function dateLabel(s){if(!s)return"Not saved yet";const d=new Date(s);return Number.isFinite(+d)?d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):"Saved"}
+function creativeTools(){return [
+ {key:"lyrics",icon:"lyrics",title:"Write or refine lyrics",detail:"Build verses and hooks, check syllables and rhyme, and refine individual lines."},
+ {key:"vocal",icon:"note",title:"Direct the vocals",detail:"Choose solo or duet voices, regional delivery presets and section-by-section vocal cues."},
+ {key:"style",icon:"arrangement",title:"Build the sound",detail:"Set instrumentation, genre, tempo, exclusions and bar-based arrangement."},
+ {key:"breakdown",icon:"breakdown",title:"Make a 30- or 60-second breakdown",detail:"Plan heavy instrumental riffs and bar-timed production cues for Suno."},
+ {key:"references",icon:"references",title:isCustomerSurface?"Save reference ideas":"Study a reference song",detail:isCustomerSurface?"Keep notes about the sound and phrasing you want.":"Search for reference tracks, study lyric structure and save the qualities that inspire your song."}
+]}
+function toolLauncher(){const section=el("section","","tool-launcher");add(section,el("span","CREATE","kicker"),el("h2","What are you working on?"));const list=el("div","","tool-rail");for(const t of creativeTools()){const a=link("","#new/"+t.key,"tool-entry");add(a,studioIcon(t.icon),add(el("div"),el("span",t.title,"tool-name"),el("span",t.detail,"tool-description")));list.append(a)}section.append(list);return section}
 async function songs(epoch,testOnly=false){
  if(!token)return signedOut();
  pageHero(testOnly?"Test projects":"My songs",testOnly?"Internal checks, kept separate from your music.":"Your songs, all in one place.",testOnly?link("← Settings","#settings","quiet"):add(el("div","","actions"),...(lastSongHash&&songPath(lastSongHash)?[link("Continue last song",lastSongHash,"quiet")]:[]),link("＋ New song","#new","primary")),testOnly?"tests":"songs");
+ if(!testOnly)$("page").append(toolLauncher(),el("h2","Your song library","library-heading"));
  const [box,input]=field("Find a song",testOnly?"":songQuery,{placeholder:"Search by title…"});$("page").append(box);
- const grid=el("div","","grid");$("page").append(grid);grid.append(el("p","Loading songs…"));
+ const grid=el("div","","grid song-library");$("page").append(grid);grid.append(el("p","Loading songs…"));
  const allRows=await call("list_song_runs",{limit:100});if(epoch!==viewEpoch)return;const rows=allRows.filter(r=>Boolean(r.test_project)===testOnly);
  function render(){grid.replaceChildren();grid.hidden=false;const q=input.value.toLowerCase().trim();if(!testOnly)songQuery=input.value;const matches=rows.filter(r=>String(r.title||"").toLowerCase().includes(q));
  if(!matches.length){if(!q&&!rows.length&&!testOnly)grid.append($("empty-template").content.cloneNode(true));else grid.append(el("p",testOnly?"No test projects.":"No songs match your search."));return}
- for(const r of matches){if(!validRun(r.run_id))continue;const isInst=r.mode==="instrumental";const c=link("","#song/"+r.run_id,"card song-card");add(c,artImage("song-cover.webp","song-cover-art",64,64),el("h2",r.title||"Untitled song"),el("p",isInst?(r.has_style?"Instrumental breakdown":"New breakdown"):r.has_lyrics&&r.has_style?"Lyrics & sound":r.has_lyrics?"Lyrics":r.has_style?"Sound":"New song","excerpt"));const chips=el("div","","chip-row");add(chips,chip(isInst?(r.has_lyrics?"Cues":"Add cues"):r.has_lyrics?"Lyrics":"Add lyrics",r.has_lyrics),chip(r.has_style?"Style":"Add style",r.has_style));add(c,chips,el("span",dateLabel(r.updated_at||r.created),"meta"));grid.append(c)}}
+ for(const r of matches){if(!validRun(r.run_id))continue;const isInst=r.mode==="instrumental";const c=link("","#song/"+r.run_id,"card song-card");add(c,studioIcon(isInst?"breakdown":"note"),add(el("div","","library-song-name"),el("h2",r.title||"Untitled song"),el("p",isInst?(r.has_style?"Instrumental breakdown":"New breakdown"):r.has_lyrics&&r.has_style?"Lyrics & sound":r.has_lyrics?"Lyrics":r.has_style?"Sound":"New song","excerpt")));const chips=el("div","","chip-row");add(chips,chip(isInst?(r.has_lyrics?"Cues":"Add cues"):r.has_lyrics?"Lyrics":"Add lyrics",r.has_lyrics),chip(r.has_style?"Style":"Add style",r.has_style));add(c,chips,el("span",dateLabel(r.updated_at||r.created),"meta"));grid.append(c)}}
  input.addEventListener("input",render);render()
 }
 const CREATE_PENDING=isCustomerSurface?"studio-customer-pending-create-v1":"studio-pending-create-v1";
@@ -137,7 +150,7 @@ function pendingCreation(){
  const raw=sessionStorage.getItem(CREATE_PENDING);
  if(!raw)return null;
  const p=JSON.parse(raw);
- if(!p||!validRun(p.request_id)||typeof p.title!=="string"||typeof p.brief!=="string"||!["","lyrics","style","breakdown"].includes(p.view)||(p.songMode!==undefined&&!["compose","instrumental"].includes(p.songMode)))throw Error("Song creation could not be recovered. Please contact support.");
+ if(!p||!validRun(p.request_id)||typeof p.title!=="string"||typeof p.brief!=="string"||!["","lyrics","style","breakdown","vocal","references"].includes(p.view)||(p.songMode!==undefined&&!["compose","instrumental"].includes(p.songMode)))throw Error("Song creation could not be recovered. Please contact support.");
  return p
 }
 function randomHex16(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("")}
@@ -152,12 +165,12 @@ async function startSeparateBreakdownSong(){
 }
 function newSong(){
  if(!token)return signedOut();
- pageHero("New song","Start with a lyric, a sound, or an idea.",returnLink(),"new");
- const pending=pendingCreation(),epoch=viewEpoch;
- const p=panel("Song details"),form=el("form"),[tb,title]=field("Song title",pending?.title||"",{placeholder:"Untitled song",max:200}),[ib,idea]=field("What's the idea?",pending?.brief||"",{rows:4,placeholder:"A story, emotion, sound, or anything you want to explore.",max:8000}),[mb,mode]=selectField("Where do you want to begin?",[["lyrics","Lyrics"],["style","Style"],["breakdown","Instrumental breakdown (30s / 60s)"],["","Overview"]],pending?.view??"lyrics");
- add(form,tb,ib,mb);const b=el("button","Create song","primary");b.type="submit";form.append(b);
+ pageHero("Start a song","Choose what you want to make, then work on it in your song workspace.",returnLink(),"new");
+ const pending=pendingCreation(),epoch=viewEpoch,launchView=location.hash.split("/")[1]||"lyrics",chosenView=creativeTools().some(t=>t.key===launchView)?launchView:"lyrics";
+ const p=panel("Song details"),form=el("form"),[tb,title]=field("Song title",pending?.title||"",{placeholder:"Untitled song",max:200}),[ib,idea]=field("What's the idea?",pending?.brief||"",{rows:4,placeholder:"A story, emotion, sound, or anything you want to explore.",max:8000}),[mb,mode]=selectField("Where do you want to begin?",[["lyrics","Lyrics"],["vocal","Vocal & duet director"],["style","Style"],["breakdown","Instrumental breakdown (30s / 60s)"],["references","References"],["","Overview"]],pending?.view??chosenView);
+ const choices=el("div","","create-choices");for(const t of creativeTools()){const a=btn(t.title,()=>{mode.value=t.key;mode.dispatchEvent(new Event("change"));},"create-choice");a.type="button";a.replaceChildren(studioIcon(t.icon),add(el("div"),el("strong",t.title),el("span",t.detail,"tool-description")));a.dataset.choice=t.key;choices.append(a)}const updateChoice=()=>{for(const a of choices.querySelectorAll("button")){a.setAttribute("aria-pressed",String(a.dataset.choice===mode.value));a.disabled=!!pending}};mode.addEventListener("change",updateChoice);updateChoice();add(form,el("h3","Choose a starting point"),choices,tb,ib,mb);const b=el("button","Create song","primary");b.type="submit";form.append(b);
  let busy=false;
- function lockFields(){title.disabled=idea.disabled=mode.disabled=true}
+ function lockFields(){title.disabled=idea.disabled=mode.disabled=true;for(const a of choices.querySelectorAll("button"))a.disabled=true}
  if(pending){lockFields();notice("Retry to recover your song.")}
  form.addEventListener("submit",safe(async()=>{
   if(busy)return;busy=true;b.disabled=true;
@@ -176,8 +189,8 @@ function newSong(){
    const result=await response.json();
    if(!validRun(result.run_id))throw Error("Song creation could not be confirmed.");
    if(pendingCreation()?.request_id===draft.request_id)sessionStorage.removeItem(CREATE_PENDING);
-   if(epoch===viewEpoch&&location.hash==="#new"){
-    const destTab=draft.view==="breakdown"?"style":draft.view;
+   if(epoch===viewEpoch&&/^#new(?:\/[a-z]+)?$/.test(location.hash)){
+    const destTab=draft.view==="breakdown"?"style":draft.view==="vocal"?"lyrics":draft.view;
     dirty=false;project=null;run=null;breakdownInfo=null;vocalInfo=null;go("#song/"+result.run_id+(destTab?"/"+destTab:""))
    }
   }catch(err){if(epoch===viewEpoch)notice("Song creation could not be confirmed. Retry to recover the same song.",true)}
@@ -1240,6 +1253,8 @@ async function settings(){
   const backup=panel("Your work","Keep a personal copy of your workspace.");
   const file=el("input");file.type="file";file.accept=".json";file.setAttribute("aria-label","Choose a workspace backup");
   const restore=el("details");add(restore,el("summary","Restore a workspace backup"),el("p","Restoring a different workspace will not overwrite your existing songs."),file,btn("Restore backup",async()=>{const f=file.files[0];if(!f)throw Error("Choose a backup file.");if(f.size>32*1024*1024)throw Error("Backup too large.");if(!confirm("Restore the selected backup?"))return;await request("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:f});notice("Backup restored.")}));
+  const sync=el("details"),researchFile=el("input");researchFile.type="file";researchFile.accept=".json";researchFile.setAttribute("aria-label","Choose a prepared private research update");
+  const result=el("p","","hint");add(sync,el("summary","Synchronize private research"),el("p","Add reviewed research to this workspace without replacing songs or existing research history. Use a prepared additive update that matches your latest backup."),researchFile,btn("Apply private research update",async()=>{const f=researchFile.files[0];if(!f)throw Error("Choose the prepared research update.");if(f.size>32*1024*1024)throw Error("Research update exceeds the workspace limit.");if(!confirm("Synchronize this private research update? Your existing songs and history must remain unchanged."))return;result.textContent="Verifying private research and existing songs…";try{const r=await request("/api/private-research-sync",{method:"POST",headers:{"Content-Type":"application/json"},body:f});const v=await r.json();result.textContent=v.added_revisions+" reviewed revisions added; "+v.songs_preserved+" songs preserved. "+v.records+" knowledge records available.";notice("Private research synchronized.")}catch(e){result.textContent="Update not confirmed. Download a fresh backup and check the hosted record count before retrying.";throw e}}),result);backup.append(sync);
   add(backup,btn("Download workspace backup",async()=>{const r=await request("/api/export");const url=URL.createObjectURL(await r.blob());const a=link("",url);a.download="songwriterengine-backup.json";a.click();URL.revokeObjectURL(url)}),restore);
   $("page").append(backup)
  }

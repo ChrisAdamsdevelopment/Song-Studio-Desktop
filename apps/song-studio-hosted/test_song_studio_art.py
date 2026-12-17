@@ -27,6 +27,7 @@ class ArtTests(unittest.TestCase):
             for path in ("../song_studio_host.py","%2e%2e%2fsong_studio_host.py","membership-emblem-4x3.png","duet.webp","missing.webp"):
                 self.assertEqual(c.get("/studio-art/"+path).status_code,404,path)
             self.assertEqual(c.get("/api/export").status_code,401)
+            self.assertEqual(c.post("/api/private-research-sync",json={}).status_code,401)
             page=c.get("/")
             self.assertIn("img-src 'self'",page.headers["Content-Security-Policy"])
             self.assertIn("social-preview-1200x630.png",page.text)

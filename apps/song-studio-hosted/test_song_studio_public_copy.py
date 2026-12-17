@@ -6,7 +6,7 @@ class PublicCopy(unittest.TestCase):
     def test_landing_copy_and_gate(self):
         js=(ROOT/"song_studio_host.js").read_text(encoding="utf-8")
         landing=js.split("function signedOut(){",1)[1].split("function dateLabel(",1)[0]
-        for expected in ("Build your song before you hit Generate.","Start with your own lyrics","Suno or Udio","Check rhymes and syllables","copy your style prompt","Compare earlier versions"):
+        for expected in ("Write for the performance.","Start with your own lyrics","Suno or Udio","Check rhymes and syllables","copy your style prompt","Compare earlier versions"):
             self.assertIn(expected,landing)
         for forbidden in ("Private preview","Public registration","billing testing","PLANNED MEMBERSHIP","Triple7","developer diagnostics"):
             self.assertNotIn(forbidden,landing)

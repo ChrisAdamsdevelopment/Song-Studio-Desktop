@@ -409,6 +409,16 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
             return secure_headers(JSONResponse(result))
         except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
         except (ValueError,TypeError,KeyError,sqlite_error()):return secure_headers(JSONResponse({"error":"invalid import or workspace conflict"},status_code=400))
+    @server.custom_route("/api/private-research-sync",methods=["POST"])
+    async def private_research_sync(request):
+        try:
+            await run_in_threadpool(verify_request,request)
+            from song_studio_private_sync import synchronize
+            result=await run_in_threadpool(synchronize,ws,await body_json(request))
+            return secure_headers(JSONResponse(result,headers={"Cache-Control":"no-store"}))
+        except PermissionError:return secure_headers(JSONResponse({"error":"access denied"},status_code=401))
+        except (ValueError,TypeError,KeyError,sqlite_error()):return secure_headers(JSONResponse({"error":"Private update rejected. Verify the backup and prepared research package before retrying."},status_code=409))
+
     @server.custom_route("/api/export",methods=["GET"])
     async def download(request):
         try:
