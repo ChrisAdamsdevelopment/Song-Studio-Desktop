@@ -155,6 +155,8 @@ def _aggregate(record):
                     stamps.append(60 * int(mm) + int(ss) + float("0." + (fraction or "0")))
     stamps = sorted(set(stamps))
     gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+    from song_studio_reference_features import extract_structural_reference_profile
+    structural = extract_structural_reference_profile(plain, synced if isinstance(synced, str) else "")
     return {"lyric_line_count": len(lines), "word_count": sum(lengths),
             "mean_words_per_line": round(statistics.mean(lengths), 2) if lengths else None,
             "median_words_per_line": statistics.median(lengths) if lengths else None,
@@ -164,7 +166,8 @@ def _aggregate(record):
             "repeated_line_share": round(repeated / len(lines), 3) if lines else None,
             "timed_nonempty_line_count": len(stamps),
             "median_line_onset_gap_seconds": round(statistics.median(gaps), 2) if gaps else None,
-            "long_gap_count_over_8_seconds": sum(g > 8 for g in gaps)}
+            "long_gap_count_over_8_seconds": sum(g > 8 for g in gaps),
+            "structural_profile": structural}
 
 
 def analyze(record_id, expected_artist, expected_title):

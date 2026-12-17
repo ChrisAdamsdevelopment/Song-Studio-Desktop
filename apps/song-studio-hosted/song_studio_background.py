@@ -76,41 +76,58 @@ def classify(intent):
     def has(pattern):return bool(re.search(pattern,q))
     instrumental=has(r"\b(?:instrumental(?: only)?|no (?:sung )?(?:lyrics|vocals|singing)|without vocals|wordless)\b") and not has(r"\b(?:no|not|avoid) (?:an? )?instrumental\b")
     # Explicitly negated requests do not activate a specialized method.
-    positive=re.sub(r"\b(?:no|not|without|avoid)\s+(?:a\s+)?(?:satire|satirical|duets?|metaphors?|vocal chops?|rap|vocals?|singing)\b","",q)
+    positive=re.sub(r"\b(?:no|not|without|avoid)\s+(?:a\s+)?(?:satire|satirical|duets?|metaphors?|vocal chops?|vocal stabs?|rap|vocals?|singing)\b","",q)
     def hit(pattern):return bool(re.search(pattern,positive))
     genres=set()
     for name,pattern in {
-        "metal":r"\b(?:metal\w*|deathcore|djent|thall|beatdown|thrash|slam|hardcore)\b",
+        "metal":r"\b(?:metal\w*|deathcore|djent|thall|beatdown|thrash|slam|hardcore|guttural|death growls?)\b",
         "edm":r"\b(?:edm|dubstep|brostep|riddim|tearout|electronic|techno|house|trance|dnb|bass music|festival trap)\b",
-        "rap":r"\b(?:rap|hip[ -]hop|boom[ -]bap|trap|horrorcore)\b",
-        "country":r"\b(?:country|folk|americana|corridos?)\b",
+        "rap":r"\b(?:rap|hip[ -]hop|boom[ -]bap|trap|horrorcore|atlanta|southern drawl|georgia drawl|uk drill)\b",
+        "country":r"\b(?:country|folk|americana|corridos?|narcocorridos?)\b",
+        "latin":r"\b(?:spanglish|bilingual|code[ -]switch\w*|spanish|latin|corridos?|narcocorridos?|synalepha|asonante)\b",
         "rnb":r"\b(?:r&b|rnb|soul|gospel)\b",
         "punk":r"\b(?:punk|industrial)\b"}.items():
         if hit(pattern):genres.add(name)
     tasks=set()
     for task,pattern in {
        "short-form":r"\b(?:\d{1,3}[ -]?(?:seconds?|secs?|s)\b|short[ -]form|tiktok|reels|shorts|sting|bumper|duration cap)",
-       "duet":r"\b(?:duets?|call[ -]and[ -]response|call[ -]response|voice a and b|two (?:singers|vocalists|voices)|clean[ /-]+harsh|male[ /-]+female)\b",
-       "satire":r"\b(?:satir\w*|irony|ironic|hypocrisy|unreliable narrator|subtext)\b",
+       "duet":r"\b(?:duets?|call[ -]and[ -]response|call[ -]response|voice a and b|two (?:singers|vocalists|voices)|(?:secondary|second|alternate) (?:singer|vocalist|voice)|parenthes[ei]s|parenthetical|clean[ /-]+harsh|male[ /-]+female)\b",
+       "satire":r"\b(?:satir\w*|sarcas\w*|irony|ironic|hypocrisy|unreliable narrator|subtext)\b",
        "metaphor":r"\b(?:metaphor\w*|symbolic|symbolism|evolving motif)\b",
        "emotion":r"\b(?:grief|heartbreak|longing|anger|psychological|narrator|scene|revelation|emotional|conflict)\b",
-       "melody":r"\b(?:melody[ -]first|recorded melody|existing melody|phrase timing|melodic fit)\b",
+       "melody":r"\b(?:melody[ -]first|recorded melody|existing melody|phrase timing|melodic fit|connected melodic)\b",
        "revision":r"\b(?:revise|revision|compress|compression|protected|shorten|tighten|rewrite|editing)\b",
        "cues":r"\b(?:breakdown|drop|build[ -]?up|transition|section|ending|silence|cue)\b",
-       "phonetics":r"\b(?:stutter|vocal chops?|vintage sample|phonetic|pronunciation|elongation)\b",
+       "phonetics":r"\b(?:stutter|vocal chops?|vocal stabs?|slic(?:e|es|ing)|retrigger\w*|gated vocals?|vintage sample|phonetic|pronunciation|elongation)\b",
+       "vocal-chops":r"\b(?:vocal chops?|vocal stabs?|chopped vocals?|sliced vocals?|gated vocals?|rhythmic vocal sampl\w*)\b",
+       "regional":r"\b(?:atlanta|georgia drawl|southern drawl|southern pocket|regional)\b",
        "fusion":r"\b(?:hybrid|fusion|blend|prompt autopsy|generation repair)\b",
        "reference":r"\b(?:reference audio|audio seed|midi|uploaded audio|voice memo|recorded melody|acapella)\b",
        "lineage":r"\b(?:remaster|cover|stem recovery|replace section|existing take)\b",
-       "pulse":r"\b(?:bpm|half[ -]?time|syncopation|meter|swing|groove|tempo)\b",
-       "influence":r"\b(?:inspired by|influences?|in the style of|reference artist)\b"}.items():
+       "pulse":r"\b(?:bpm|half[ -]?time|syncopation|meter|swing|groove|tempo|humaniz\w*|microtiming|microrhythm|live drums?|machine[ -]tight|quantized|industrial percussion|random jitter)\b",
+       "influence":r"\b(?:inspired by|influences?|in the style of|reference[ -]informed|reference (?:artist|song|track|lyrics?)|stylistic dna)\b"}.items():
         if hit(pattern):tasks.add(task)
+    # Cross-genre uncommon vocal-chop requests (e.g., vocal stabs in thrash metal) activate fusion bridging.
+    if "vocal-chops" in tasks and genres and not (genres & {"edm"}):
+        tasks.add("fusion");tasks.add("cues")
+    if len(genres)>=2 and not (genres <= {"rap","edm"}) and not (genres <= {"country","latin"}):
+        tasks.add("fusion")
     # Explicit vocal-less intent wins over ambiguous terms in a brief.
-    if instrumental:tasks.discard("duet");tasks.discard("phonetics")
+    if instrumental:tasks.discard("duet");tasks.discard("phonetics");tasks.discard("vocal-chops");tasks.discard("regional")
     models=set(re.findall(r"(?<![\w.])v(?:6(?:\.1)?|5(?:\.5)?|4(?:\.5)?|3(?:\.5)?)(?:[ -]wild|[ -]mini)?(?![\w.])",q))
     models={"suno-"+m.replace(" ","-") for m in models}
     return genres,tasks,instrumental,models
-def retrieve(store,intent,stage):
-    current=store.current()
+def _current_records_cached(store):
+    try:
+        from song_studio_retrieval import get_cached_index
+        import music_kb
+        if isinstance(store,music_kb.Store):
+            return get_cached_index(store).current_records
+    except Exception:
+        pass
+    return store.current()
+def retrieve(store,intent,stage,*,context_budget_chars=None):
+    current=_current_records_cached(store)
     if not any("creative_retrieval" in r.get("details",{}) for r in current.values()):
         return legacy_retrieve(store,intent,stage)
     genres,tasks,instrumental,models=classify(intent[:24000])
@@ -127,19 +144,26 @@ def retrieve(store,intent,stage):
         if "metaphor" in tasks:job("metaphor-design",155)
         if "emotion" in tasks:job("character-persona",145)
         if "melody" in tasks:job("melody-first",155)
-        if "duet" in tasks:job("duet",180)
+        if "duet" in tasks:job("duet",180);job("backing-vocals",150)
         if "revision" in tasks:job("protected-line-edit",160)
-        if "phonetics" in tasks:job("phonetic-spelling",150)
+        if "phonetics" in tasks:job("phonetic-spelling",155);job("vocal-chop-stutter",165)
+        if "vocal-chops" in tasks:job("vocal-chops",165);job("vocal-chop-stutter",170)
+        if "regional" in tasks:job("regional-vocal-direction",175)
         if stage=="critique":job("cliche-repair",125)
     if "short-form" in tasks:job("bar-budget-math",190)
     if models or "short-form" in tasks:job("mcp-transport-validation",170)
     if "cues" in tasks:job("drop-disambiguation",115)
-    if "pulse" in tasks:job("tempo-groove-design",105)
-    if "fusion" in tasks:job("genre-fusion",140)
+    if "pulse" in tasks:job("tempo-groove-design",145)
+    if "fusion" in tasks:job("genre-fusion",150)
     if "reference" in tasks:job("audio-reference",140)
     if "lineage" in tasks:job("lineage-tracking",140)
-    if "influence" in tasks:job("reference-decomposition",140)
-    for g in sorted(genres):job("genre-blueprint",125,g)
+    if "influence" in tasks:job("reference-decomposition",165)
+    for g in sorted(genres):
+        if g=="latin":
+            for lg in ("spanish-rap","corridos","trap-corridos","latin"):
+                job("genre-blueprint",150,lg)
+        else:
+            job("genre-blueprint",125,g)
     if not instrumental and "duet" not in tasks:job("vocal-persona",50)
     if "cues" in tasks or not instrumental:job("cue-density",75)
     if not instrumental and stage in ("intent","concept"):job("discovery-freewriting",85)
@@ -166,10 +190,32 @@ def retrieve(store,intent,stage):
         if not isinstance(content,str) or not content or len(content)>MAX_CARD_CHARS:continue
         ranked.append((priority,rid,r,c,reason))
     ranked.sort(key=lambda x:(-x[0],x[1]))
+    packet_cap=context_budget_chars if (type(context_budget_chars) is int and 1200<=context_budget_chars<=MAX_PACKET_CHARS) else MAX_PACKET_CHARS
     chosen=[];size=0
     for priority,rid,r,c,reason in ranked:
         if len(chosen)>=MAX_CARDS:break
-        if size+len(r["content"])>MAX_PACKET_CHARS:continue
-        size+=len(r["content"])
-        chosen.append({"id":rid,"revision":r["revision"],"sha256":sha(r),"title":r["title"],"evidence_type":r["evidence_type"],"guidance":r["content"],"reason":reason,"acceptance_test":c["acceptance_test"],"evidence_status":c["evidence_status"],"sources":[{"id":src,"revision":current[src]["revision"],"sha256":sha(current[src])} for src in r["source_ids"]]})
-    return {"policy":CARD_POLICY,"stage":stage,"groups":sorted(genres),"records":chosen,"routing":{"tasks":sorted(tasks),"instrumental":instrumental,"models":sorted(models)},"limitations":"Complete reviewed playbooks, not proof of artistic execution. Apply only relevant procedures and exceptions; cite exact candidate evidence. No source archive text or research UI. Audio outcomes require separate verification."}
+        guidance_text=r["content"]
+        if context_budget_chars is not None and len(guidance_text)>packet_cap//3:
+            from song_studio_retrieval import _focused_record_excerpt,tokenize_search
+            guidance_text=_focused_record_excerpt(r,tokenize_search(intent,expand_synonyms=True),max(600,packet_cap//3))
+        if size+len(guidance_text)>packet_cap:continue
+        size+=len(guidance_text)
+        chosen.append({"id":rid,"revision":r["revision"],"sha256":sha(r),"title":r["title"],"evidence_type":r["evidence_type"],"guidance":guidance_text,"reason":reason,"acceptance_test":c["acceptance_test"],"evidence_status":c["evidence_status"],"sources":[{"id":src,"revision":current[src]["revision"],"sha256":sha(current[src])} for src in r["source_ids"]]})
+    result={"policy":CARD_POLICY,"stage":stage,"groups":sorted(genres),"records":chosen,"routing":{"tasks":sorted(tasks),"instrumental":instrumental,"models":sorted(models)},"limitations":"Complete reviewed playbooks, not proof of artistic execution. Apply only relevant procedures and exceptions; cite exact candidate evidence. No source archive text or research UI. Audio outcomes require separate verification."}
+    if chosen:
+        try:
+            from song_studio_retrieval import retrieve_operational_intelligence
+            intel=retrieve_operational_intelligence(store,intent[:24000],stage,context_budget_chars=9000)
+            if intel["techniques"]:
+                result["operational_intelligence"]={
+                    "policy":intel["policy"],
+                    "effective_visibility":intel["effective_visibility"],
+                    "techniques":intel["techniques"],
+                    "conditioning_mode":intel["conditioning"]["mode"],
+                    "conditioning_conflicts":intel["conditioning"]["conflicts"],
+                    "evidence_disclosures":intel["evidence_disclosures"],
+                    "retrieval_receipt":intel["retrieval_receipt"],
+                }
+        except Exception:
+            pass
+    return result
