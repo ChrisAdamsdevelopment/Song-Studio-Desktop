@@ -608,6 +608,142 @@ class ManagedVocalHTTPAndMCPTests(unittest.TestCase):
         self.assertTrue(refreshed.json()["methods_current"])
         self.assertEqual(refreshed.json()["active_take"]["stage"], "stale")
 
+    def test_atlanta_presets_in_owner_vocal_director_and_mcp_preserve_lyrics_cues_and_style(self):
+        rid, saved = self._create_compose_song(
+            req_byte="7",
+            title="Midnight Perimeter",
+            style="Custom brass trap; 142 BPM, 4/4; warm analog bass",
+            exclude="saxophone",
+        )
+        st = self.client.get(f"/api/songs/vocal?run_id={rid}", headers=self._auth_headers()).json()
+        preset_ids = [p["id"] for p in st["creative_presets"]]
+        self.assertIn("atlanta-pocket-trap", preset_ids)
+        self.assertIn("atlanta-melodic-trap", preset_ids)
+
+        expected_rev = saved["revision"]
+        for idx, preset in enumerate(st["creative_presets"], 1):
+            if preset["id"] not in ("atlanta-pocket-trap", "atlanta-melodic-trap"):
+                continue
+            edited_voices = copy.deepcopy(preset["voices"])
+            edited_voices[0]["delivery_cue"] = f"Custom {preset['id']} drawl pocket"
+            preset_sel = {
+                "id": preset["id"],
+                "version": preset["version"],
+                "category": preset["category"],
+                "label": preset["label"],
+                "suggested_controls": preset["suggested_controls"],
+            }
+            # Preview with preserve_existing_style=True keeps user's Custom brass trap Style & mid-section cues.
+            prev = self.client.post(
+                "/api/songs/vocal",
+                headers=self._auth_headers(),
+                json={
+                    "action": "preview",
+                    "run_id": rid,
+                    "title": "Midnight Perimeter",
+                    "lyrics": CUED_LYRICS,
+                    "cast_type": preset["cast_type"],
+                    "voices": edited_voices,
+                    "section_assignments": None,
+                    "existing_style": saved["style"],
+                    "exclude": "saxophone, " + preset["exclude"],
+                    "model": "v6.1-wild",
+                    "single_singer_multi_mode": False,
+                    "musical_style": preset["music"],
+                    "preserve_existing_style": True,
+                    "preset_selection": preset_sel,
+                },
+            )
+            self.assertEqual(prev.status_code, 200, prev.text)
+            pdata = prev.json()["preview"]
+            self.assertEqual(pdata["preset"]["id"], preset["id"])
+            self.assertIn("Custom brass trap; 142 BPM, 4/4", pdata["fields"]["style"])
+            self.assertIn("saxophone", pdata["fields"]["exclude"])
+            self.assertEqual(
+                extract_performed_lyrics(pdata["fields"]["lyrics"])["interleaved_stream"],
+                extract_performed_lyrics(CUED_LYRICS)["interleaved_stream"],
+            )
+
+            take = self.client.post(
+                "/api/songs/vocal",
+                headers=self._auth_headers(),
+                json={
+                    "action": "take",
+                    "run_id": rid,
+                    "title": "Midnight Perimeter",
+                    "cast_type": preset["cast_type"],
+                    "voices": edited_voices,
+                    "section_assignments": None,
+                    "exclude": "saxophone, " + preset["exclude"],
+                    "model": "v6.1-wild",
+                    "single_singer_multi_mode": False,
+                    "expected_revision": expected_rev,
+                    "musical_style": preset["music"],
+                    "preserve_existing_style": True,
+                    "preset_selection": preset_sel,
+                },
+            ).json()["active_take"]
+            self.assertEqual(take["preset"]["label"], preset["label"])
+            self.client.post(
+                "/api/songs/vocal",
+                headers=self._auth_headers(),
+                json={
+                    "action": "review",
+                    "run_id": rid,
+                    "candidate_id": take["candidate_id"],
+                    "package_sha256": take["package_sha256"],
+                    "decision": "keep",
+                },
+            )
+            self.client.post(
+                "/api/songs/vocal",
+                headers=self._auth_headers(),
+                json={
+                    "action": "approve",
+                    "run_id": rid,
+                    "candidate_id": take["candidate_id"],
+                    "package_sha256": take["package_sha256"],
+                    "approved": True,
+                },
+            )
+            ho = self.client.post(
+                "/api/songs/vocal",
+                headers=self._auth_headers(),
+                json={
+                    "action": "handoff",
+                    "run_id": rid,
+                    "candidate_id": take["candidate_id"],
+                    "package_sha256": take["package_sha256"],
+                    "request_id": f"{idx + 200:032x}",
+                    "expected_revision": expected_rev,
+                },
+            )
+            self.assertEqual(ho.status_code, 200, ho.text)
+            expected_rev += 1
+            self.assertEqual(ho.json()["working_copy"]["arrangement_note"], saved["arrangement_note"])
+            self.assertIn("Custom brass trap; 142 BPM, 4/4", ho.json()["working_copy"]["style"])
+
+        # Native MCP build_vocal_direction supports preset_id directly too.
+        mcp_res = self.client.post(
+            "/mcp",
+            headers=self._mcp_headers(),
+            json={
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "build_vocal_direction",
+                    "arguments": {
+                        "title": "MCP Atlanta Check",
+                        "lyrics": CUED_LYRICS,
+                        "preset_id": "atlanta-melodic-trap",
+                    },
+                },
+            },
+        ).json()["result"]["structuredContent"]["result"]
+        self.assertEqual(mcp_res["validation_receipt"]["preset_selection"]["id"], "atlanta-melodic-trap")
+        self.assertIn("144 BPM", mcp_res["fields"]["style"])
+
 
 if __name__ == "__main__":
     unittest.main()

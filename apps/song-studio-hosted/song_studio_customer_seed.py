@@ -13,20 +13,28 @@ from music_kb import Store
 from song_studio import GUIDANCE, Studio, knowledge_pins, sha
 from song_studio_background import CARD_POLICY, retrieve
 from song_studio_host_store import bounded_bundle, export_workspace
+from song_studio_knowledge_updates import (
+    SHARED_RELEASE_SCHEMA,
+    SharedKnowledgeUpdateError,
+    validate_shared_release,
+)
+from song_studio_regional_presets import preset_catalog
 
-SEED_VERSION = "customer-method-seed/1"
+SEED_VERSION_V1 = "customer-method-seed/1"
+SEED_VERSION = "customer-method-seed/2"
 BASELINE_SOURCE_ID = "songwriterengine-approved-craft-baseline"
+ATLANTA_SHARED_METHOD_ID = "shared-atlanta-trap-regional-vocal-direction"
 
 
 class CustomerSeedUnavailableError(RuntimeError):
     """Raised when the approved customer method seed fails validation."""
 
 
-def _card_details(pack_id, stages, task_modes, genres, models=("suno-v6-family", "model-independent"), *, activation, acceptance):
+def _card_details(pack_id, stages, task_modes, genres, models=("suno-v6-family", "model-independent"), *, activation, acceptance, introduced_in=SEED_VERSION_V1):
     return {
         "domain": "creative_playbook",
         "creative_retrieval": True,
-        "seed_version": SEED_VERSION,
+        "seed_version": introduced_in,
         "playbook_card": {
             "pack_id": pack_id,
             "stages": list(stages),
@@ -40,11 +48,11 @@ def _card_details(pack_id, stages, task_modes, genres, models=("suno-v6-family",
     }
 
 
-def _meta_details():
+def _meta_details(introduced_in=SEED_VERSION_V1):
     return {
         "domain": "engineering_meta",
         "creative_retrieval": False,
-        "seed_version": SEED_VERSION,
+        "seed_version": introduced_in,
     }
 
 
@@ -233,10 +241,40 @@ _PLAYBOOK_SPECS = {
             acceptance="Voices contrast across >=3 audible axes, anonymous A/B labels are absent, and performed lyrics remain verbatim.",
         ),
     ),
+    ATLANTA_SHARED_METHOD_ID: (
+        "Atlanta Trap: Deep Southern Pocket and Connected Melodic Flow",
+        (
+            "For an Atlanta-influenced trap starting point, use one low chest-resonant male rap voice with natural "
+            "Georgia Southern drawl, relaxed elongated vowels, and natural word stress. Keep one consistent lead "
+            "across verses and hooks using compact descriptive [Vocal: ...] and [Vocal Delivery: ...] cues rather "
+            "than anonymous speaker labels. Deep pocket variant: 140 BPM (70 BPM half-time feel), behind-beat drawl "
+            "alternating with rolling triplets, clipped punchlines, dark detuned bells, and sliding 808s. Melodic "
+            "flow variant: 144 BPM (72 BPM half-time feel), continuous phrasing, long breath groups, sustained hook "
+            "melody, sparse syncopated drums, and shadowy pads. Preserve existing user lyrics, mid-section production "
+            "cues, and non-vocal musical settings. Build original punchlines from concrete situations, internal rhyme, "
+            "and double meanings without forced dialect spelling. Suggested settings are starting points, not accent "
+            "guarantees; accent fidelity is not proven without controlled audio evaluation."
+        ),
+        ["trap", "hip-hop", "atlanta", "southern-drawl", "vocal-direction", "prosody", "creative-preset"],
+        {
+            **_card_details(
+                "pack-4-genre-blueprints",
+                ("develop", "compose", "style", "package", "revise"),
+                ("genre-blueprint", "vocal-persona", "tempo-groove-design"),
+                ("rap", "all-vocal-genres"),
+                models=("suno-v6.1", "suno-v6.1-wild", "suno-v6", "suno-v6-wild", "suno-v6-family", "model-independent"),
+                activation="Southern or Atlanta trap vocal and melodic-rap songwriting and vocal prompt direction.",
+                acceptance="Preserves original lyrics and production cues, specifies concrete solo drawl/pocket traits, and makes zero claim of guaranteed accent reproduction.",
+                introduced_in=SEED_VERSION,
+            ),
+            "audio_proven": False,
+            "preset_ids": ["atlanta-pocket-trap", "atlanta-melodic-trap"],
+        },
+    ),
 }
 
 
-def _build_raw_records():
+def _build_raw_records(*, include_atlanta=True):
     records = [
         {
             "id": BASELINE_SOURCE_ID,
@@ -269,6 +307,7 @@ def _build_raw_records():
     for rid, summary in GUIDANCE.items():
         if rid in _PLAYBOOK_SPECS:
             title, body, tags, details = _PLAYBOOK_SPECS[rid]
+            details = deepcopy(details)
         else:
             clean_name = rid.replace("-", " ").title()
             title = f"Approved Method: {clean_name}"
@@ -295,8 +334,13 @@ def _build_raw_records():
             }
         )
 
-    for extra_id in ("suno-short-form-breakdown-method", "suno-vocal-duet-handoff-method"):
+    extra_ids = ["suno-short-form-breakdown-method", "suno-vocal-duet-handoff-method"]
+    if include_atlanta:
+        extra_ids.append(ATLANTA_SHARED_METHOD_ID)
+
+    for extra_id in extra_ids:
         title, body, tags, details = _PLAYBOOK_SPECS[extra_id]
+        is_atlanta = extra_id == ATLANTA_SHARED_METHOD_ID
         records.append(
             {
                 "id": extra_id,
@@ -304,30 +348,72 @@ def _build_raw_records():
                 "title": title,
                 "content": body,
                 "status": "reviewed",
-                "evidence_type": "firsthand",
+                "evidence_type": "inference" if is_atlanta else "firsthand",
                 "source_ids": [BASELINE_SOURCE_ID],
                 "tags": tags,
                 "platform": "suno",
-                "model_version": "v6-family",
-                "confidence_rationale": "Approved sanitized operational playbook for customer workspaces.",
+                "model_version": "v6.1" if is_atlanta else "v6-family",
+                "confidence_rationale": (
+                    "Sanitized synthesis from creator-reported preference and generation metadata; "
+                    "reusable prompt guidance only, not a controlled accent fidelity proof."
+                    if is_atlanta
+                    else "Approved sanitized operational playbook for customer workspaces."
+                ),
                 "visibility": "shared",
                 "rights": "original",
-                "details": details,
+                "details": deepcopy(details),
                 "supersedes": [],
             }
         )
     return records
 
 
+def build_shared_release_v1():
+    """Return the validated Release v1 shared method manifest (26 records, prior to SWE-143)."""
+    return validate_shared_release(
+        {
+            "schema": SHARED_RELEASE_SCHEMA,
+            "release_version": 1,
+            "seed_id": SEED_VERSION_V1,
+            "records": [{"target_revision": 1, "record": r} for r in _build_raw_records(include_atlanta=False)],
+            "preset_catalog": preset_catalog(),
+        }
+    )
+
+
 @lru_cache(maxsize=1)
-def _cached_seed_template():
+def _cached_current_shared_release():
     try:
+        return validate_shared_release(
+            {
+                "schema": SHARED_RELEASE_SCHEMA,
+                "release_version": 2,
+                "seed_id": SEED_VERSION,
+                "records": [{"target_revision": 1, "record": r} for r in _build_raw_records(include_atlanta=True)],
+                "preset_catalog": preset_catalog(),
+            }
+        )
+    except SharedKnowledgeUpdateError as exc:
+        raise CustomerSeedUnavailableError(f"Approved shared method release failed validation: {exc}") from exc
+
+
+def build_current_shared_release():
+    """Return a fresh deep copy of the active validated shared method + preset release."""
+    return deepcopy(_cached_current_shared_release())
+
+
+def build_customer_bundle_from_release(release):
+    """Materialize a verified, song-empty customer workspace bundle from a validated shared release."""
+    try:
+        validated = validate_shared_release(release)
         with tempfile.TemporaryDirectory(prefix="swe-customer-seed-") as tmp:
             root = Path(tmp)
             store = Store(root)
-            for rec in _build_raw_records():
-                prop = store.propose(rec, 0, "songwriterengine-seed", "Approved sanitized customer workspace baseline")
-                store.promote(prop["proposal_id"], "songwriterengine-maintainer", "Approved sanitized customer method seed")
+            for item in validated["records"]:
+                chain = [*(item.get("history") or ()), item["record"]]
+                for expected_rev, rec in enumerate(chain):
+                    prop = store.propose(rec, expected_rev, "songwriterengine-seed", f"Approved sanitized customer baseline ({validated['seed_id']})")
+                    store.promote(prop["proposal_id"], "songwriterengine-maintainer", "Approved sanitized customer method seed")
 
             pins = knowledge_pins(root)
             if len(pins) != len(GUIDANCE):
@@ -356,11 +442,17 @@ def _cached_seed_template():
             ):
                 raise CustomerSeedUnavailableError("Sanitized customer seed failed cleanliness invariants.")
 
-            return bundle, sha(bundle)
+            return bundle
     except Exception as exc:
         if isinstance(exc, CustomerSeedUnavailableError):
             raise
         raise CustomerSeedUnavailableError("Approved customer songwriting seed is unavailable.") from exc
+
+
+@lru_cache(maxsize=1)
+def _cached_seed_template():
+    bundle = build_customer_bundle_from_release(_cached_current_shared_release())
+    return bundle, sha(bundle)
 
 
 def build_clean_customer_bundle():

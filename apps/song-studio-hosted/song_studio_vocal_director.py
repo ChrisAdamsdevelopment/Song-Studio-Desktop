@@ -51,6 +51,13 @@ ANCHOR_STRATEGIES = (
     "global_style_only",
     "anonymous_ab_control",
 )
+PRESET_CATEGORIES = (
+    "regional_accent",
+    "vocal_delivery",
+    "genre_technique",
+    "production_profile",
+)
+_PRESET_ID_RE = re.compile(r"^[a-z][a-z0-9-]{2,79}\Z")
 RECOVERY_METHODS = (
     "replace_section",
     "clean_boundary_extend",
@@ -458,6 +465,51 @@ def _clean_text(value, max_len, field_name, *, allow_empty=False):
 
 def _cue_word_count(bracket_inner):
     return len(re.findall(r"\S+", bracket_inner.strip()))
+
+
+def normalize_preset_selection(raw, *, allow_anonymous_labels=False):
+    """Validate and normalize an optional preset-selection snapshot bound to a vocal package."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("preset_selection must be a mapping when provided.")
+    allowed_keys = {"id", "version", "category", "label", "suggested_controls"}
+    if set(raw) != allowed_keys:
+        raise ValueError("preset_selection requires exact keys: id, version, category, label, suggested_controls.")
+    pid = raw.get("id")
+    if not isinstance(pid, str) or not _PRESET_ID_RE.fullmatch(pid):
+        raise ValueError("Invalid preset_selection.id.")
+    ver = raw.get("version")
+    if type(ver) is not int or not 1 <= ver <= 100000:
+        raise ValueError("preset_selection.version must be a positive integer.")
+    cat = raw.get("category")
+    if not isinstance(cat, str) or cat not in PRESET_CATEGORIES:
+        raise ValueError("Unsupported preset_selection.category.")
+    label = _clean_text(raw.get("label", ""), 120, "preset_selection.label")
+    if not allow_anonymous_labels and _ANONYMOUS_LABEL_RE.search(label):
+        raise ValueError("Anonymous speaker label is not allowed in preset_selection.label.")
+    controls_in = raw.get("suggested_controls")
+    if not isinstance(controls_in, dict) or not set(controls_in) <= {"style_influence", "weirdness", "variety"}:
+        raise ValueError("Invalid preset_selection.suggested_controls.")
+    norm_controls = {}
+    for key in ("style_influence", "weirdness"):
+        if key in controls_in:
+            val = controls_in[key]
+            if type(val) not in (int, float) or not 0.0 <= float(val) <= 1.0:
+                raise ValueError(f"preset_selection.suggested_controls.{key} must be between 0.0 and 1.0.")
+            norm_controls[key] = round(float(val), 4)
+    if "variety" in controls_in:
+        val = controls_in["variety"]
+        if type(val) is not int or not 0 <= val <= 100:
+            raise ValueError("preset_selection.suggested_controls.variety must be an integer between 0 and 100.")
+        norm_controls["variety"] = val
+    return {
+        "id": pid,
+        "version": ver,
+        "category": cat,
+        "label": label,
+        "suggested_controls": norm_controls,
+    }
 
 
 def normalize_voice_profile(raw, *, allow_anonymous_labels=False):
@@ -1011,9 +1063,11 @@ def compile_vocal_direction(
     revision_authorization="",
     allow_anonymous_labels=False,
     allow_low_contrast=False,
+    preset_selection=None,
 ):
     """Compile lyrics, vocal cast, and section assignments into a verified Suno package."""
     clean_title = _clean_text(title, MAX_TITLE_CHARS, "title")
+    norm_preset = normalize_preset_selection(preset_selection, allow_anonymous_labels=allow_anonymous_labels)
     if cast_type not in CAST_TYPES:
         raise ValueError(f"Unsupported cast_type: {cast_type}")
     if model not in MODELS:
@@ -1526,6 +1580,8 @@ def compile_vocal_direction(
         "allow_anonymous_labels": bool(allow_anonymous_labels),
         "allow_low_contrast": bool(allow_low_contrast),
     }
+    if norm_preset is not None:
+        compiler_inputs["preset_selection"] = deepcopy(norm_preset)
 
     receipt_core = {
         "skill": SKILL_ID,
@@ -1536,6 +1592,7 @@ def compile_vocal_direction(
         "model": model,
         "voice_count": len(norm_voices),
         "voices": norm_voices,
+        **({"preset_selection": deepcopy(norm_preset)} if norm_preset is not None else {}),
         "compiler_inputs": compiler_inputs,
         "acoustic_contrast": contrast,
         "lyric_preservation": preservation,
@@ -1609,7 +1666,7 @@ def verify_vocal_package(
             "allow_anonymous_labels",
             "allow_low_contrast",
         }
-        if set(inputs) != expected_keys:
+        if set(inputs) not in (expected_keys, expected_keys | {"preset_selection"}):
             return False
 
         if source_lyrics is not None and inputs["lyrics"] != source_lyrics:

@@ -391,6 +391,45 @@ class CustomerWorkspaceIsolationTests(unittest.TestCase):
             self.assertEqual(vh.status_code, 200, vh.text)
             self.assertEqual(vh.json()["working_copy"]["arrangement_note"], arr_note)
 
+            # Both Atlanta regional presets are available and editable in Alice's customer workspace
+            cust_vstate = c.get(
+                f"/api/customer/workspace/songs/vocal?run_id={alice_song}", headers=alice
+            ).json()
+            atlanta_presets = {p["id"]: p for p in cust_vstate["creative_presets"]}
+            self.assertIn("atlanta-pocket-trap", atlanta_presets)
+            self.assertIn("atlanta-melodic-trap", atlanta_presets)
+            melodic = atlanta_presets["atlanta-melodic-trap"]
+            mel_sel = {
+                "id": melodic["id"],
+                "version": melodic["version"],
+                "category": melodic["category"],
+                "label": melodic["label"],
+                "suggested_controls": melodic["suggested_controls"],
+            }
+            mel_prev = c.post(
+                "/api/customer/workspace/songs/vocal",
+                headers=alice,
+                json={
+                    "action": "preview",
+                    "run_id": alice_song,
+                    "title": "Alice Harbor Neon",
+                    "lyrics": vh.json()["working_copy"]["lyrics"],
+                    "cast_type": melodic["cast_type"],
+                    "voices": melodic["voices"],
+                    "section_assignments": None,
+                    "existing_style": vh.json()["working_copy"]["style"],
+                    "exclude": "kazoo, " + melodic["exclude"],
+                    "model": "v6.1",
+                    "single_singer_multi_mode": False,
+                    "musical_style": melodic["music"],
+                    "preserve_existing_style": True,
+                    "preset_selection": mel_sel,
+                },
+            )
+            self.assertEqual(mel_prev.status_code, 200, mel_prev.text)
+            self.assertIn("Post-hardcore rock; 136 BPM, 4/4", mel_prev.json()["preview"]["fields"]["style"])
+            self.assertIn("kazoo", mel_prev.json()["preview"]["fields"]["exclude"])
+
             # Alice also builds, reviews, approves, and saves a 30s Instrumental Breakdown song
             alice_bd = c.post(
                 "/api/customer/workspace/songs/create",

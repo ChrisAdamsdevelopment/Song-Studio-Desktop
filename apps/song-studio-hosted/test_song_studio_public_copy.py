@@ -57,6 +57,13 @@ class PublicCopy(unittest.TestCase):
             "No unbracketed stage notes",
             "Text prompts only — Suno generates the audio.",
             "Suno can still swap or blend voices, so compare both clips Suno generates.",
+            "Voice & sound preset (optional)",
+            "Atlanta Deep Southern Pocket",
+            "Atlanta Melodic Flow",
+            "Editable text prompts only — presets guide vocal style, not an exact accent or voice.",
+            "Lyric ideas for this style (optional)",
+            "Your lyrics are never edited automatically",
+            "Add ideas to Reference notes",
         ):
             self.assertIn(expected,js)
         for forbidden in (
@@ -70,6 +77,11 @@ class PublicCopy(unittest.TestCase):
             "ALTERNATIVE_COMPARISONS",
             "Audio generated",
             "No sung stage notes",
+            "guaranteed accent",
+            "proven accent",
+            "don't cut it off",
+            "neither do we",
+            "iamtriple7",
         ):
             self.assertNotIn(forbidden,section)
     def test_customer_workspace_copy_clarity_and_disabled_paid_ai_gate(self):

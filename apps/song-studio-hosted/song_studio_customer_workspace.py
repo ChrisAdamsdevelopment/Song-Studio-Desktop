@@ -15,8 +15,19 @@ import threading
 
 from song_studio import bounded, now, sha
 from song_studio_customer_policy import ID, Principal
-from song_studio_customer_seed import CustomerSeedUnavailableError, build_clean_customer_bundle
+from song_studio_customer_seed import (
+    CustomerSeedUnavailableError,
+    build_clean_customer_bundle,
+    build_current_shared_release,
+    build_customer_bundle_from_release,
+)
 from song_studio_host_store import READS, WRITES, bounded_bundle, export_workspace, materialize
+from song_studio_knowledge_updates import (
+    SharedKnowledgeUpdateError,
+    apply_shared_release_to_bundle,
+    release_already_satisfied,
+    validate_shared_release,
+)
 from song_studio_managed_breakdown import (
     BreakdownConflictError,
     BreakdownInputError,
@@ -69,14 +80,14 @@ def _sanitize_candidate_for_customer(cand):
         }
     if isinstance(draft.get("vocal_execution"), dict):
         vd = draft["vocal_execution"]
-        clean_draft["vocal_execution"] = {
-            "validation_receipt": {
-                "cast_type": vd.get("validation_receipt", {}).get("cast_type"),
-                "single_singer_multi_mode": bool(
-                    vd.get("validation_receipt", {}).get("single_singer_multi_mode")
-                ),
-            }
+        vr = vd.get("validation_receipt", {})
+        clean_receipt = {
+            "cast_type": vr.get("cast_type"),
+            "single_singer_multi_mode": bool(vr.get("single_singer_multi_mode")),
         }
+        if isinstance(vr.get("preset_selection"), dict):
+            clean_receipt["preset_selection"] = deepcopy(vr["preset_selection"])
+        clean_draft["vocal_execution"] = {"validation_receipt": clean_receipt}
     return {
         "candidate_id": cand["candidate_id"],
         "package_sha256": cand["package_sha256"],
@@ -132,11 +143,13 @@ class _TransactionalStudioView:
 class CustomerWorkspaces:
     """Separate multi-tenant customer workspace store keyed strictly by verified Principal."""
 
-    def __init__(self, dsn_or_path, owner_hash, *, accounts=None):
+    def __init__(self, dsn_or_path, owner_hash, *, accounts=None, shared_release=None):
         if not dsn_or_path or not isinstance(owner_hash, str) or not ID.fullmatch(owner_hash):
             raise ValueError("Separate customer workspace storage and owner boundary required")
         self.owner_hash = owner_hash
         self.accounts = accounts
+        self._custom_release = deepcopy(shared_release) if shared_release is not None else None
+        self._validated_release = None
         self._sqlite_locks_guard = threading.Lock()
         self._sqlite_locks = {}
 
@@ -179,9 +192,29 @@ class CustomerWorkspaces:
                 self._sqlite_locks[workspace_key] = lock
             return lock
 
+    def _active_release(self):
+        if self._validated_release is not None:
+            return self._validated_release
+        if self._custom_release is not None:
+            try:
+                self._validated_release = validate_shared_release(self._custom_release)
+            except SharedKnowledgeUpdateError as exc:
+                raise CustomerSeedUnavailableError(str(exc)) from exc
+            return self._validated_release
+        self._validated_release = build_current_shared_release()
+        return self._validated_release
+
+    def _new_seed_bundle(self):
+        if self._custom_release is None:
+            return build_clean_customer_bundle()
+        return build_customer_bundle_from_release(self._active_release())
+
+    def preset_catalog(self):
+        return deepcopy(self._active_release()["preset_catalog"])
+
     def initialize(self):
-        # Fail closed early if the approved sanitized seed cannot be constructed.
-        build_clean_customer_bundle()
+        # Fail closed early if the approved sanitized seed or custom shared release cannot be constructed.
+        self._new_seed_bundle()
         if self._backend == "postgres":
             import psycopg
             with psycopg.connect(self.dsn, connect_timeout=5) as c:
@@ -246,7 +279,7 @@ class CustomerWorkspaces:
                 ).fetchone()
                 created = False
                 if row is None:
-                    seed = build_clean_customer_bundle()
+                    seed = self._new_seed_bundle()
                     seed_sha = sha(seed)
                     c.execute(
                         "INSERT INTO swe_customer_workspace(account_id, workspace_key, snapshot, sha256) VALUES(%s, %s, %s, %s)",
@@ -284,7 +317,7 @@ class CustomerWorkspaces:
                         ).fetchone()
                         created = False
                         if row is None:
-                            seed = build_clean_customer_bundle()
+                            seed = self._new_seed_bundle()
                             seed_sha = sha(seed)
                             ts = now()
                             c.execute(
@@ -341,8 +374,47 @@ class CustomerWorkspaces:
                     )
 
     def ensure_workspace(self, principal):
-        with self._workspace_bundle_tx(principal, write=False) as holder:
-            return {"created": holder["created"], "workspace_ready": True}
+        rel = self._active_release()
+        with self._workspace_bundle_tx(principal, write=True) as holder:
+            upgraded = False
+            if not holder["created"] and not release_already_satisfied(holder["bundle"], rel):
+                outcome = apply_shared_release_to_bundle(holder["bundle"], rel)
+                if outcome["status"] == "updated":
+                    holder["bundle"] = outcome["bundle"]
+                    upgraded = True
+            return {
+                "created": holder["created"],
+                "upgraded": upgraded,
+                "release_version": rel["release_version"],
+                "workspace_ready": True,
+            }
+
+    def apply_shared_update(self, principal, release):
+        """Validate and apply a reviewed shared-method + preset-catalog release to one customer workspace.
+
+        Rejects invalid, unsanitized, stale, or conflicting releases fail-closed
+        without modifying existing songs, preset selections, or workspace history.
+        """
+        current_cat = self.preset_catalog()
+        validated = validate_shared_release(release)
+        with self._workspace_bundle_tx(principal, write=True) as holder:
+            outcome = apply_shared_release_to_bundle(
+                holder["bundle"],
+                validated,
+                current_preset_catalog=current_cat,
+            )
+            if outcome["status"] == "updated":
+                holder["bundle"] = outcome["bundle"]
+            self._custom_release = deepcopy(validated)
+            self._validated_release = deepcopy(validated)
+            return {
+                "status": outcome["status"],
+                "release_version": outcome["release_version"],
+                "seed_id": outcome["seed_id"],
+                "applied": outcome["applied"],
+                "songs_preserved": outcome["songs_preserved"],
+                "preset_catalog_version": validated["preset_catalog"]["catalog_version"],
+            }
 
     def list_runs(self, principal, limit=100):
         if type(limit) is not int or not 1 <= limit <= 100:
@@ -513,19 +585,25 @@ class CustomerWorkspaces:
                 raise CustomerInputError(str(exc)) from None
 
     def vocal_state(self, principal, run_id):
+        cat = self.preset_catalog()
         with self._locked_studio(principal, write=False) as (studio, _):
             raw = self._require_run_exists(studio, run_id)
-            return summarize_run_vocal(raw)
+            return summarize_run_vocal(raw, preset_catalog_data=cat)
 
     def dispatch_vocal(self, principal, payload):
         if not isinstance(payload, dict) or not isinstance(payload.get("run_id"), str):
             raise CustomerInputError("Invalid vocal director request.")
+        cat = self.preset_catalog()
         action = payload.get("action")
         is_write = action != "preview"
         with self._locked_studio(principal, write=is_write) as (studio, _):
             self._require_run_exists(studio, payload["run_id"])
             try:
-                return dispatch_vocal_action(_TransactionalStudioView(studio), payload)
+                return dispatch_vocal_action(
+                    _TransactionalStudioView(studio),
+                    payload,
+                    preset_catalog_data=cat,
+                )
             except VocalConflictError as exc:
                 raise CustomerConflictError(str(exc)) from None
             except VocalInputError as exc:

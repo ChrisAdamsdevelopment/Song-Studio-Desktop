@@ -44,17 +44,25 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         """Compile and persist an exact breakdown candidate in a planned instrumental-mode run. Review and explicit selection are still required. No provider dispatch."""
         return BreakdownResult(result=studio.submit_breakdown(run_id,title,duration,profile,bpm,model))
     @tool
-    def build_vocal_direction(title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False)->BreakdownResult:
-        """Compile and validate a solo or multi-vocal performance package while preserving every performed lyric word and mid-section production cue. No song mutation, audio generation, or provider call."""
+    def build_vocal_direction(title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False,preset_id:str|None=None,musical_style:dict[str,str]|None=None,preserve_existing_style:bool=True)->BreakdownResult:
+        """Compile and validate a solo, duet, or creative-preset vocal performance package while preserving every performed lyric word, mid-section production cue, and existing musical settings. No song mutation, audio generation, or provider call."""
         from song_studio_vocal_director import compile_vocal_direction,verify_vocal_package
-        result=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
+        if preset_id is not None:
+            from song_studio_regional_presets import compile_creative_preset
+            result=compile_creative_preset(preset_id,title=title,lyrics=lyrics,voices=voices,musical_style=musical_style,preserve_existing_style=preserve_existing_style,existing_style=existing_style,exclude=exclude,section_assignments=section_assignments,model=model,single_singer_multi_mode=single_singer_multi_mode)
+        else:
+            result=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,musical_style=musical_style,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
         if not verify_vocal_package(result,source_lyrics=lyrics):raise RuntimeError("Vocal direction package validation failed")
         return BreakdownResult(result=result)
     @tool
-    def submit_vocal_direction(run_id:str,title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False,parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None)->BreakdownResult:
-        """Compile and persist a verified vocal-direction candidate in a planned compose-mode run while preserving performed lyrics, non-vocal production cues, and existing musical style. Review and explicit creator selection are still required. No provider dispatch."""
+    def submit_vocal_direction(run_id:str,title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False,parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,preset_id:str|None=None,musical_style:dict[str,str]|None=None,preserve_existing_style:bool=True)->BreakdownResult:
+        """Compile and persist a verified vocal-direction or creative-preset candidate in a planned compose-mode run while preserving performed lyrics, non-vocal production cues, and existing musical style. Review and explicit creator selection are still required. No provider dispatch."""
         from song_studio_vocal_director import compile_vocal_direction,verify_vocal_package
-        compiled=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
+        if preset_id is not None:
+            from song_studio_regional_presets import compile_creative_preset
+            compiled=compile_creative_preset(preset_id,title=title,lyrics=lyrics,voices=voices,musical_style=musical_style,preserve_existing_style=preserve_existing_style,existing_style=existing_style,exclude=exclude,section_assignments=section_assignments,model=model,single_singer_multi_mode=single_singer_multi_mode)
+        else:
+            compiled=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,musical_style=musical_style,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
         if not verify_vocal_package(compiled,source_lyrics=lyrics):raise RuntimeError("Vocal direction package validation failed")
         fields=compiled["fields"]
         return BreakdownResult(result=studio.submit(run_id,fields["title"],fields["lyrics"],compiled["style_parts"],fields["exclude"],parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model,vocal_direction=compiled))

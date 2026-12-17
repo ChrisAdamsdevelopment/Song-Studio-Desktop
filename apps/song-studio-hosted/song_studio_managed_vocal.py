@@ -6,14 +6,25 @@ unverified audio claims to the browser.
 """
 from copy import deepcopy
 import re
-from song_studio import bounded, sha
+from song_studio import STYLE_KEYS, bounded, sha
+from song_studio_regional_presets import (
+    PresetValidationError,
+    _validate_music_params,
+    assert_sanitized_public_payload,
+    creative_presets,
+    merge_exclusions,
+    preset_catalog,
+    validate_preset_catalog,
+)
 from song_studio_vocal_director import (
     CAST_TYPES,
     DEFAULT_CASTS,
     MODELS,
     PERFORMANCE_PATTERNS,
+    _strip_existing_vocal_clauses,
     compile_vocal_direction,
     extract_performed_lyrics,
+    normalize_preset_selection,
     parse_lyric_sections,
     verify_vocal_package,
 )
@@ -218,10 +229,14 @@ def _serialize_voices(compiled):
 
 def _serialize_compiled_preview(compiled):
     receipt = compiled["validation_receipt"]
+    inputs = receipt.get("compiler_inputs") or {}
+    ms = inputs.get("musical_style")
     return {
         "cast_type": receipt["cast_type"],
         "single_singer_multi_mode": bool(receipt["single_singer_multi_mode"]),
         "model": receipt["model"],
+        "preset": deepcopy(receipt.get("preset_selection")),
+        "musical_style": deepcopy(ms) if isinstance(ms, dict) and set(ms) == set(STYLE_KEYS) else None,
         "voices": _serialize_voices(compiled),
         "sections": _serialize_sections(compiled),
         "fields": deepcopy(compiled["fields"]),
@@ -235,6 +250,8 @@ def _serialize_take(candidate, *, take_number, stage, approved=False, handoff_re
     draft = candidate["draft"]
     compiled = draft["vocal_execution"]
     receipt = compiled["validation_receipt"]
+    inputs = receipt.get("compiler_inputs") or {}
+    ms = inputs.get("musical_style")
     checks = _format_checks(compiled, bool(candidate["validation"].get("pass")))
     payload = {
         "take_number": take_number,
@@ -246,6 +263,8 @@ def _serialize_take(candidate, *, take_number, stage, approved=False, handoff_re
         "cast_type": receipt["cast_type"],
         "single_singer_multi_mode": bool(receipt["single_singer_multi_mode"]),
         "model": draft.get("model", receipt.get("model", "v6.1")),
+        "preset": deepcopy(receipt.get("preset_selection")),
+        "musical_style": deepcopy(ms) if isinstance(ms, dict) and set(ms) == set(STYLE_KEYS) else None,
         "voices": _serialize_voices(compiled),
         "sections": _serialize_sections(compiled),
         "fields": {
@@ -263,8 +282,13 @@ def _serialize_take(candidate, *, take_number, stage, approved=False, handoff_re
     return payload
 
 
-def summarize_run_vocal(run):
+def summarize_run_vocal(run, *, preset_catalog_data=None):
     """Produce a musician-facing vocal-direction state with zero backstage records."""
+    active_catalog = (
+        validate_preset_catalog(preset_catalog_data)
+        if preset_catalog_data is not None
+        else preset_catalog()
+    )
     manifest = run["manifest"]
     working = run["working_copy"]
     events = run["events"]
@@ -369,6 +393,8 @@ def summarize_run_vocal(run):
         "has_lyrics": has_lyrics,
         "parsed_sections": parsed_sections,
         "cast_presets": _public_cast_presets(),
+        "creative_presets": creative_presets(catalog=active_catalog),
+        "preset_catalog_version": active_catalog["catalog_version"],
         "draft_status": draft_status,
         "take_count": len(vocal_candidates),
         "saved_package": saved_package,
@@ -376,13 +402,13 @@ def summarize_run_vocal(run):
     }
 
 
-def vocal_state(ws, run_id):
+def vocal_state(ws, run_id, *, preset_catalog_data=None):
     _valid_hex(run_id, "song ID")
     try:
         run = _invoke(ws, "get_run", run_id)
     except ValueError as exc:
         raise VocalInputError("Song not found.") from exc
-    return summarize_run_vocal(run)
+    return summarize_run_vocal(run, preset_catalog_data=preset_catalog_data)
 
 
 def _validate_vocal_inputs(
@@ -419,6 +445,49 @@ def _validate_vocal_inputs(
     return clean_title, clean_exclude
 
 
+def _resolve_preset_and_style_inputs(
+    *,
+    existing_style,
+    clean_exclude,
+    musical_style=None,
+    preserve_existing_style=True,
+    preset_exclude="",
+    preset_selection=None,
+):
+    if type(preserve_existing_style) is not bool:
+        raise VocalInputError("Invalid style preservation setting.")
+    if not isinstance(preset_exclude, str) or len(preset_exclude) > 1000:
+        raise VocalInputError("Invalid preset exclusion text.")
+    try:
+        norm_preset = normalize_preset_selection(preset_selection)
+        if norm_preset is not None:
+            assert_sanitized_public_payload(norm_preset, context="preset_selection")
+    except (ValueError, PresetValidationError) as exc:
+        raise VocalInputError("Invalid creative preset selection.") from exc
+
+    clean_music = None
+    if musical_style is not None:
+        try:
+            clean_music = _validate_music_params(musical_style)
+            assert_sanitized_public_payload(clean_music, context="musical_style")
+        except (ValueError, PresetValidationError) as exc:
+            raise VocalInputError(_clean_user_error(exc)) from exc
+
+    merged_exclude = merge_exclusions(clean_exclude, preset_exclude) if preset_exclude.strip() else clean_exclude
+    if len(merged_exclude) > 1000:
+        raise VocalInputError("Combined exclusions exceed the 1000-character Suno limit.")
+
+    has_existing_non_vocal = bool(_strip_existing_vocal_clauses(existing_style))
+    if clean_music is not None and not (preserve_existing_style and has_existing_non_vocal):
+        effective_music = clean_music
+        effective_existing = ""
+    else:
+        effective_music = None
+        effective_existing = existing_style
+
+    return effective_music, effective_existing, merged_exclude, norm_preset
+
+
 def preview_vocal_take(
     ws,
     run_id,
@@ -432,6 +501,10 @@ def preview_vocal_take(
     exclude="",
     model="v6.1",
     single_singer_multi_mode=False,
+    musical_style=None,
+    preserve_existing_style=True,
+    preset_exclude="",
+    preset_selection=None,
 ):
     """Build a read-only vocal preview without mutating song state."""
     _valid_hex(run_id, "song ID")
@@ -454,6 +527,14 @@ def preview_vocal_take(
         raise VocalInputError("Write or paste your lyrics before previewing vocal prompts.")
     if not isinstance(existing_style, str):
         raise VocalInputError("Invalid style text.")
+    effective_music, effective_existing, merged_exclude, norm_preset = _resolve_preset_and_style_inputs(
+        existing_style=existing_style,
+        clean_exclude=clean_exclude,
+        musical_style=musical_style,
+        preserve_existing_style=preserve_existing_style,
+        preset_exclude=preset_exclude,
+        preset_selection=preset_selection,
+    )
     try:
         compiled = compile_vocal_direction(
             title=clean_title,
@@ -461,10 +542,12 @@ def preview_vocal_take(
             cast_type=cast_type,
             voices=voices,
             section_assignments=section_assignments,
-            existing_style=existing_style,
-            exclude=clean_exclude,
+            musical_style=effective_music,
+            existing_style=effective_existing,
+            exclude=merged_exclude,
             model=model,
             single_singer_multi_mode=single_singer_multi_mode,
+            preset_selection=norm_preset,
         )
     except ValueError as exc:
         raise VocalInputError(_clean_user_error(exc)) from exc
@@ -594,6 +677,11 @@ def create_vocal_take(
     model="v6.1",
     single_singer_multi_mode=False,
     expected_revision=0,
+    musical_style=None,
+    preserve_existing_style=True,
+    preset_exclude="",
+    preset_selection=None,
+    preset_catalog_data=None,
 ):
     """Compile and persist a managed vocal-direction candidate from the saved song draft."""
     _valid_hex(run_id, "song ID")
@@ -629,6 +717,14 @@ def create_vocal_take(
         raise VocalInputError("Write or paste your lyrics and save the song before building vocal prompts.")
     existing_style = working.get("style") or ""
     forbidden_terms = run["manifest"].get("forbidden") or []
+    effective_music, effective_existing, merged_exclude, norm_preset = _resolve_preset_and_style_inputs(
+        existing_style=existing_style,
+        clean_exclude=clean_exclude,
+        musical_style=musical_style,
+        preserve_existing_style=preserve_existing_style,
+        preset_exclude=preset_exclude,
+        preset_selection=preset_selection,
+    )
 
     try:
         compiled = compile_vocal_direction(
@@ -637,11 +733,13 @@ def create_vocal_take(
             cast_type=cast_type,
             voices=voices,
             section_assignments=section_assignments,
-            existing_style=existing_style,
-            exclude=clean_exclude,
+            musical_style=effective_music,
+            existing_style=effective_existing,
+            exclude=merged_exclude,
             forbidden_style_terms=forbidden_terms,
             model=model,
             single_singer_multi_mode=single_singer_multi_mode,
+            preset_selection=norm_preset,
         )
     except ValueError as exc:
         raise VocalInputError(_clean_user_error(exc)) from exc
@@ -677,7 +775,7 @@ def create_vocal_take(
         submitted["draft"].get("vocal_execution"), source_lyrics=source_lyrics
     ):
         raise VocalInputError("Vocal package validation did not pass.")
-    return vocal_state(ws, run_id)
+    return vocal_state(ws, run_id, preset_catalog_data=preset_catalog_data)
 
 
 def _select_anchor_method_id(run):
@@ -694,7 +792,7 @@ def _select_anchor_method_id(run):
     return records[0]["id"]
 
 
-def review_vocal_take(ws, run_id, *, candidate_id, package_sha256, decision):
+def review_vocal_take(ws, run_id, *, candidate_id, package_sha256, decision, preset_catalog_data=None):
     """Record required compose-mode verification reviews for a vocal-direction take."""
     _valid_hex(run_id, "song ID")
     _valid_hex(candidate_id, "vocal version ID")
@@ -853,10 +951,10 @@ def review_vocal_take(ws, run_id, *, candidate_id, package_sha256, decision):
     except ValueError as exc:
         _map_studio_error(exc)
 
-    return vocal_state(ws, run_id)
+    return vocal_state(ws, run_id, preset_catalog_data=preset_catalog_data)
 
 
-def approve_vocal_take(ws, run_id, *, candidate_id, package_sha256, approved):
+def approve_vocal_take(ws, run_id, *, candidate_id, package_sha256, approved, preset_catalog_data=None):
     """Record explicit creator approval for a reviewed vocal-direction take."""
     _valid_hex(run_id, "song ID")
     _valid_hex(candidate_id, "vocal version ID")
@@ -868,7 +966,7 @@ def approve_vocal_take(ws, run_id, *, candidate_id, package_sha256, approved):
         _invoke(ws, "select", run_id, candidate_id, package_sha256, "I approve this exact package")
     except ValueError as exc:
         _map_studio_error(exc)
-    return vocal_state(ws, run_id)
+    return vocal_state(ws, run_id, preset_catalog_data=preset_catalog_data)
 
 
 def prepare_and_save_vocal(
@@ -879,6 +977,7 @@ def prepare_and_save_vocal(
     package_sha256,
     request_id,
     expected_revision,
+    preset_catalog_data=None,
 ):
     """Prepare the verified Suno vocal package and save it to the song working copy, preserving history and arrangement."""
     _valid_hex(run_id, "song ID")
@@ -935,7 +1034,7 @@ def prepare_and_save_vocal(
             }
             and working.get("revision") == expected_revision + 1
         ):
-            return {"state": summarize_run_vocal(run), "working_copy": working}
+            return {"state": summarize_run_vocal(run, preset_catalog_data=preset_catalog_data), "working_copy": working}
         raise VocalConflictError("Save request conflict.")
 
     if working.get("revision", 0) != expected_revision:
@@ -962,10 +1061,10 @@ def prepare_and_save_vocal(
     except ValueError as exc:
         _map_studio_error(exc)
 
-    return {"state": vocal_state(ws, run_id), "working_copy": saved}
+    return {"state": vocal_state(ws, run_id, preset_catalog_data=preset_catalog_data), "working_copy": saved}
 
 
-def refresh_vocal_methods(ws, run_id, *, expected_knowledge_sha256):
+def refresh_vocal_methods(ws, run_id, *, expected_knowledge_sha256, preset_catalog_data=None):
     """Adopt current music methods in a lyric song while retaining all history."""
     _valid_hex(run_id, "song ID")
     _valid_sha256(expected_knowledge_sha256, "method version token")
@@ -979,14 +1078,15 @@ def refresh_vocal_methods(ws, run_id, *, expected_knowledge_sha256):
         )
     except ValueError as exc:
         _map_studio_error(exc)
-    return vocal_state(ws, run_id)
+    return vocal_state(ws, run_id, preset_catalog_data=preset_catalog_data)
 
 
-def dispatch_vocal_action(ws, payload):
+def dispatch_vocal_action(ws, payload, *, preset_catalog_data=None):
     """Validate and execute one bounded Vocal Director HTTP action."""
     if not isinstance(payload, dict) or not isinstance(payload.get("action"), str):
         raise VocalInputError("Invalid vocal director request.")
     action = payload["action"]
+    optional_preset_keys = {"musical_style", "preserve_existing_style", "preset_exclude", "preset_selection"}
     if action == "preview":
         required = {
             "action",
@@ -1001,7 +1101,7 @@ def dispatch_vocal_action(ws, payload):
             "model",
             "single_singer_multi_mode",
         }
-        if set(payload) != required:
+        if not required <= set(payload) or not set(payload) <= required | optional_preset_keys:
             raise VocalInputError("Invalid vocal preview request.")
         return preview_vocal_take(
             ws,
@@ -1015,6 +1115,10 @@ def dispatch_vocal_action(ws, payload):
             exclude=payload["exclude"],
             model=payload["model"],
             single_singer_multi_mode=payload["single_singer_multi_mode"],
+            musical_style=payload.get("musical_style"),
+            preserve_existing_style=payload.get("preserve_existing_style", True),
+            preset_exclude=payload.get("preset_exclude", ""),
+            preset_selection=payload.get("preset_selection"),
         )
     if action == "take":
         required = {
@@ -1029,7 +1133,7 @@ def dispatch_vocal_action(ws, payload):
             "single_singer_multi_mode",
             "expected_revision",
         }
-        if set(payload) != required:
+        if not required <= set(payload) or not set(payload) <= required | optional_preset_keys:
             raise VocalInputError("Invalid vocal build request.")
         return create_vocal_take(
             ws,
@@ -1042,6 +1146,11 @@ def dispatch_vocal_action(ws, payload):
             model=payload["model"],
             single_singer_multi_mode=payload["single_singer_multi_mode"],
             expected_revision=payload["expected_revision"],
+            musical_style=payload.get("musical_style"),
+            preserve_existing_style=payload.get("preserve_existing_style", True),
+            preset_exclude=payload.get("preset_exclude", ""),
+            preset_selection=payload.get("preset_selection"),
+            preset_catalog_data=preset_catalog_data,
         )
     if action == "review":
         required = {"action", "run_id", "candidate_id", "package_sha256", "decision"}
@@ -1053,6 +1162,7 @@ def dispatch_vocal_action(ws, payload):
             candidate_id=payload["candidate_id"],
             package_sha256=payload["package_sha256"],
             decision=payload["decision"],
+            preset_catalog_data=preset_catalog_data,
         )
     if action == "approve":
         required = {"action", "run_id", "candidate_id", "package_sha256", "approved"}
@@ -1064,6 +1174,7 @@ def dispatch_vocal_action(ws, payload):
             candidate_id=payload["candidate_id"],
             package_sha256=payload["package_sha256"],
             approved=payload["approved"],
+            preset_catalog_data=preset_catalog_data,
         )
     if action == "handoff":
         required = {"action", "run_id", "candidate_id", "package_sha256", "request_id", "expected_revision"}
@@ -1076,6 +1187,7 @@ def dispatch_vocal_action(ws, payload):
             package_sha256=payload["package_sha256"],
             request_id=payload["request_id"],
             expected_revision=payload["expected_revision"],
+            preset_catalog_data=preset_catalog_data,
         )
     if action == "refresh":
         required = {"action", "run_id", "expected_knowledge_sha256"}
@@ -1085,5 +1197,6 @@ def dispatch_vocal_action(ws, payload):
             ws,
             payload["run_id"],
             expected_knowledge_sha256=payload["expected_knowledge_sha256"],
+            preset_catalog_data=preset_catalog_data,
         )
     raise VocalInputError("Unsupported vocal director action.")

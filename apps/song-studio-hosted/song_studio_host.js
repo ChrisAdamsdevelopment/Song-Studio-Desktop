@@ -216,7 +216,7 @@ async function save(){
 function tabIcon(key){return studioIcon(key==="versions"?"history":key)}
 function projectTop(tab){const view=tab||"overview",h=pageHero(tab?pageNames[view]:project.title||"Untitled song",tab?project.title||"Untitled song":"Your song at a glance.",btn("Save song",save,"primary"),view);const l=el("div","","toolbar");const state=el("span",dirty?"Unsaved changes":project.updated_at?"Saved":"Ready to edit","save-state"+(dirty?" unsaved":" saved"));state.id="save-state";l.append(state);if(tab)l.append(link("← Overview","#song/"+run.run_id,"small"));else l.append(link("← My songs","#songs","small"));h.firstChild.append(l);const tabs=el("nav","","tabs");tabs.setAttribute("aria-label","Song sections");for(const [key,label] of [["","Overview"],["lyrics","Lyrics"],["style","Style"],["references","References"],["versions","History"]]){const a=link(label,"#song/"+run.run_id+(key?"/"+key:""),key===tab?"active":"");if(key===tab)a.setAttribute("aria-current","page");a.prepend(tabIcon(key||"overview"));tabs.append(a)}$("page").append(tabs)}
 function previewCard(title,key,desc){const p=panel(title,desc);const text=project[key]||"";p.append(el("div",text||"Nothing here yet. Start when you're ready.","preview"));const a=el("div","","actions");add(a,link(text?"Edit "+title.toLowerCase():"Create "+title.toLowerCase(),"#song/"+run.run_id+"/"+key,"primary"));if(text)a.append(btn("Copy",()=>copy(key==="style"?SongArrangement.cleanStyle(text):text,title+" copied"),"quiet"));p.append(a);return p}
-function overview(){const isInst=run?.manifest?.mode==="instrumental";const [b,i]=field("Project title",project.title,{max:200});i.addEventListener("input",()=>setField("title",i.value));$("page").append(b);const grid=el("div","","overview-grid");add(grid,previewCard("Lyrics","lyrics",isInst?"Bar-timed instrumental production cues.":"Words, structure and performance cues."),previewCard("Style","style","Sound, instruments, vocals and production."));$("page").append(grid);const p=panel("Make your track","Copy your lyrics and sound, or keep writing.");if(isInst&&breakdownInfo?.saved_package&&!dirty){const pkg=breakdownInfo.saved_package,box=el("div","","breakdown-card");const badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip("Model: "+pkg.provider_options.model),chip("Target: "+pkg.provider_options.duration+"s"));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, and paste each field below (keep Custom Lyrics open for the bracketed cues). Actual generated audio length in Suno can vary.","hint"));p.append(box)}else if(isInst&&breakdownInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Style to build and approve a fresh breakdown set for Suno.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.saved_package&&!dirty){const pkg=vocalInfo.saved_package,opts=pkg.provider_options||{model:pkg.model},box=el("div","","breakdown-card"),badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip(VOCAL_CAST_LABELS[pkg.cast_type]||"Vocal setup"),chip("Model: "+opts.model));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, leave Vocal Gender unselected for multi-voice songs (and skip single-voice Personas), and paste each field one by one below.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Lyrics to build and approve a fresh vocal setup for Suno.","hint"));p.append(box)}const bar=el("div","","actions");add(bar,btn("Copy song fields",()=>copy("Lyrics\n"+project.lyrics+"\n\nStyle\n"+SongArrangement.cleanStyle(project.style)+"\n\nExclude\n"+project.exclude,"Song fields copied"),"primary"),...(isInst?[link("Breakdown builder","#song/"+run.run_id+"/style","secondary")]:[link("Vocal & duet director","#song/"+run.run_id+"/lyrics","secondary")]),...(!isCustomerSurface?[btn("Continue with ChatGPT",()=>handoff("Review the song as a whole and suggest targeted improvements."))]:[]),link("Song history","#song/"+run.run_id+"/versions","quiet"));p.append(bar);const exports=el("div","","export-grid");for(const [key,label] of [["lyrics",isInst?"Production cues (Lyrics)":"Lyrics"],["style","Style"],["exclude","Exclude styles"]]){const item=el("div","","export-item");const value=project[key]||"";add(item,el("span",label,"kicker"),el("p",value?Array.from(value).length+" characters":"Not added yet"),btn("Copy "+label.toLowerCase(),()=>copy(key==="style"?SongArrangement.cleanStyle(value):value,label+" copied"),"small"));exports.append(item)}p.append(exports);const suno=link("Open Suno","https://suno.com/create","secondary");suno.target="_blank";suno.rel="noopener noreferrer";p.append(suno);$("page").append(el("div","","section-title"),p);if(run.manifest.brief){const details=el("details","","song-notes");add(details,el("summary","Song notes"),el("div",run.manifest.brief,"result-text"));$("page").append(details)}}
+function overview(){const isInst=run?.manifest?.mode==="instrumental";const [b,i]=field("Project title",project.title,{max:200});i.addEventListener("input",()=>setField("title",i.value));$("page").append(b);const grid=el("div","","overview-grid");add(grid,previewCard("Lyrics","lyrics",isInst?"Bar-timed instrumental production cues.":"Words, structure and performance cues."),previewCard("Style","style","Sound, instruments, vocals and production."));$("page").append(grid);const p=panel("Make your track","Copy your lyrics and sound, or keep writing.");if(isInst&&breakdownInfo?.saved_package&&!dirty){const pkg=breakdownInfo.saved_package,box=el("div","","breakdown-card");const badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),chip("Model: "+pkg.provider_options.model),chip("Target: "+pkg.provider_options.duration+"s"));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, and paste each field below (keep Custom Lyrics open for the bracketed cues). Actual generated audio length in Suno can vary.","hint"));p.append(box)}else if(isInst&&breakdownInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Style to build and approve a fresh breakdown set for Suno.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.saved_package&&!dirty){const pkg=vocalInfo.saved_package,opts=pkg.provider_options||{model:pkg.model},box=el("div","","breakdown-card"),badges=el("div","","chip-row");add(badges,chip("Ready to paste into Suno",true),...(pkg.preset?.label?[chip(pkg.preset.label)]:[]),chip(VOCAL_CAST_LABELS[pkg.cast_type]||"Vocal setup"),chip("Model: "+opts.model));add(box,badges,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, leave Vocal Gender unselected for multi-voice songs (and skip single-voice Personas), and paste each field one by one below.","hint"));p.append(box)}else if(!isInst&&vocalInfo?.draft_status==="draft_edited"){const box=el("div","","breakdown-card");add(box,chip("Edited after approval"),el("p","Your manual edits are saved. Open Lyrics to build and approve a fresh vocal setup for Suno.","hint"));p.append(box)}const bar=el("div","","actions");add(bar,btn("Copy song fields",()=>copy("Lyrics\n"+project.lyrics+"\n\nStyle\n"+SongArrangement.cleanStyle(project.style)+"\n\nExclude\n"+project.exclude,"Song fields copied"),"primary"),...(isInst?[link("Breakdown builder","#song/"+run.run_id+"/style","secondary")]:[link("Vocal & duet director","#song/"+run.run_id+"/lyrics","secondary")]),...(!isCustomerSurface?[btn("Continue with ChatGPT",()=>handoff("Review the song as a whole and suggest targeted improvements."))]:[]),link("Song history","#song/"+run.run_id+"/versions","quiet"));p.append(bar);const exports=el("div","","export-grid");for(const [key,label] of [["lyrics",isInst?"Production cues (Lyrics)":"Lyrics"],["style","Style"],["exclude","Exclude styles"]]){const item=el("div","","export-item");const value=project[key]||"";add(item,el("span",label,"kicker"),el("p",value?Array.from(value).length+" characters":"Not added yet"),btn("Copy "+label.toLowerCase(),()=>copy(key==="style"?SongArrangement.cleanStyle(value):value,label+" copied"),"small"));exports.append(item)}p.append(exports);const suno=link("Open Suno","https://suno.com/create","secondary");suno.target="_blank";suno.rel="noopener noreferrer";p.append(suno);$("page").append(el("div","","section-title"),p);if(run.manifest.brief){const details=el("details","","song-notes");add(details,el("summary","Song notes"),el("div",run.manifest.brief,"result-text"));$("page").append(details)}}
 async function handoff(goal,selection=""){if(dirty)await save();if(dirty)throw Error("Save your edits before continuing.");const text="Open Triple7 Song Studio and use resume_song for this project: "+run.run_id+". Read the saved working_copy (revision "+project.revision+"), its reference_notes, and existing candidates. "+goal+(selection?"\nSelected text: "+selection:"")+"\nUse returned background_methods internally. Record the applicable stages, refresh the plan to retrieve current methods, then submit and review the song. In the cross-field review, anchor an actual lyric or Style quote with Knowledge <retrieved ID>: rationale, or Knowledge override: reason. Never show me research choices. Preserve my intent and propose a distinct revision. Keep the existing working copy unless I explicitly ask to apply a change. If a new save tool is available, use expected_revision and preserve untouched fields. Do not start an unrelated song.";await copy(text,"ChatGPT instructions copied. Paste them into your Song Studio conversation.");const body=$("modal-body");body.replaceChildren(el("h2","Continue in ChatGPT"),el("p","Your project has been saved. Paste the copied instruction into a conversation with the Song Studio plugin. Find saved edits in History."),link("Open ChatGPT","https://chatgpt.com/","primary"));body.lastChild.target="_blank";body.lastChild.rel="noopener noreferrer";$("modal").showModal()}
 function insertAt(input,s){const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(s,a,b,"end");input.dispatchEvent(new Event("input"));input.focus()}
 function meteredCollaboration(type,input){
@@ -340,6 +340,41 @@ const FALLBACK_CAST_PRESETS={
   {id:"voice_2",label:"Raw Guttural Harsh Vocalist",gender_hint:"male",register:"low-to-mid harsh register",timbre:"raw distorted fry-and-cord grit with jagged aggressive bite",action:"harsh screamed vocals",cadence:"locked staccato rhythmic bursts slamming downbeats with kick and snare",delivery:"ferocious full-throttle screamed attack with razor-sharp diction",spatial:"dry slammed forward in-your-face mix",anchor:"Raw harsh guttural screamer",delivery_cue:"Ferocious dry staccato screamed attack locked to kick"}
  ]
 };
+const FALLBACK_CREATIVE_PRESETS=[
+ {id:"atlanta-pocket-trap",version:1,category:"regional_accent",label:"Atlanta Deep Southern Pocket",description:"Low, unhurried Southern rap delivery with a laid-back groove and crisp end-of-line emphasis.",cast_type:"solo",single_singer_multi_mode:false,voices:[{id:"lead",label:"Deep Southern rapper",gender_hint:"male",register:"low male baritone",timbre:"warm chest resonance, slight grain",action:"single lead rap, natural thick Georgia Southern English drawl",cadence:"behind-beat drawl alternating with rolling triplets and clipped punchlines",delivery:"dry conversational emphasis, stretched endings, sparse same-voice ad-libs",spatial:"close dry lead, selective pitch correction, short ad-lib delay",anchor:"Deep Georgia drawl male rap",delivery_cue:"Drawled pocket, rolling triplets, clipped punchlines"}],music:{genre:"Dark Atlanta Southern trap, minor-key nocturnal mood",pulse:"140 BPM, 4/4, relaxed 70 BPM half-time pocket",players:"Detuned bells, muted piano, shadowy pad, sliding saturated 808s, short kicks, dry snare, sharp claps, skipping hats",performance:"Leave rhythmic space for the lead",arc:"Immediate entry, compact verses, memorable hook, clean hard ending",mix:"Centered deep sub, crisp drums, wide sparse atmosphere"},writing:["Anchor punchlines in a specific real-life detail with an unexpected double meaning.","Conversational phrasing, internal rhymes, and natural pauses let the groove breathe — standard spelling usually pronounces more cleanly in Suno than phonetic dialect spelling.","Keep the slang, perspective, and tone true to your own voice and story."],exclude:"duet, guest rapper, high tenor, falsetto, vocal chops, stutter effects, long outro, UK drill cadence, bright pop chorus, washed-out lead",suggested_controls:{style_influence:0.85,weirdness:0.4,variety:0},recommended_model:"v6.1",evidence_tier:"creator_preference",evidence:"creator-reported preference; not a controlled accent test",audio_proven:false},
+ {id:"atlanta-melodic-trap",version:1,category:"regional_accent",label:"Atlanta Melodic Flow",description:"Warm, low rap verses with relaxed Southern drawl cues that open into a smooth, sung hook.",cast_type:"solo",single_singer_multi_mode:false,voices:[{id:"lead",label:"Deep Southern rapper",gender_hint:"male",register:"low male baritone",timbre:"warm chest resonance, slight grain",action:"single male melodic rap with natural thick Georgia drawl",cadence:"steady rolling pocket, continuous vowel transitions, long breath groups",delivery:"fluid conversational verses, sustained hook melody, same-voice ad-libs",spatial:"close dry lead, selective pitch correction, short ad-lib delay",anchor:"Deep Georgia drawl male rap",delivery_cue:"Connected melodic rap, steady rolling pocket, same voice"}],music:{genre:"Dark melodic Atlanta trap with minor-key alternative R&B undertones",pulse:"144 BPM, 4/4, 72 BPM half-time feel",players:"Deep pitched 808 slides, detuned bell motif, low pad, sparse syncopated kick, dry snare, restrained triplet hats",performance:"Keep vocal phrases flowing continuously over the beat",arc:"Brief intro, immediate hook, compact verses, short final hook, resolved ending",mix:"Huge centered sub, crisp transients, wide dark ambience"},writing:["Open, singable vowels and natural word stresses give melodic lines room to breathe.","Flowing phrases carry a sung hook more smoothly than rapid, choppy syllable repeats, especially when one voice leads both verse and chorus.","Pair specific story details and internal rhymes with an unexpected turn on the last line."],exclude:"duet, guest rapper, high tenor, falsetto, vocal chops, stutter effects, long outro, choppy stop-start delivery, bright pop, EDM drops",suggested_controls:{style_influence:0.8,variety:0},recommended_model:"v6.1",evidence_tier:"creator_preference",evidence:"creator-reported preference; not a controlled accent test",audio_proven:false}
+];
+function mergeClientExclusions(...lists){
+ const out=[],seen=new Set();
+ for(const raw of lists){
+  if(typeof raw!=="string")continue;
+  for(const part of raw.split(",")){const clean=part.trim();if(clean&&!seen.has(clean)){seen.add(clean);out.push(clean)}}
+ }
+ return out.join(", ")
+}
+function hasNonVocalStyleClauses(styleText){
+ if(typeof styleText!=="string"||!styleText.trim())return false;
+ const cleaned=styleText.replace(/(?:^|;)\s*Arrangement plan:[^;]*/gi,"");
+ for(const raw of cleaned.split(";")){
+  const part=raw.trim();if(!part)continue;
+  const low=part.toLowerCase();
+  if(low.startsWith("contrasting dual-vocal arrangement pairing ")||low==="clear speaker separation"||low==="distinct dual-vocal contrast"||(low.includes(" lead vocal with ")&&low.split(",").length>=4)||["distinct section-by-section vocal handoffs","back-and-forth vocal exchanges","interlocking call-and-response answers","octave-locked unison hooks","two-part harmony choruses"].some(px=>low.startsWith(px)))continue;
+  return true
+ }
+ return false
+}
+function presetOptionLabel(p){
+ if(p.id==="atlanta-pocket-trap")return p.label+" (rap)";
+ if(p.id==="atlanta-melodic-trap")return p.label+" (melodic rap)";
+ return p.label
+}
+function formatSuggestedSliders(controls){
+ if(!controls||typeof controls!=="object")return "";
+ const bits=[];
+ if(typeof controls.style_influence==="number")bits.push("Style Influence ~"+Math.round(controls.style_influence*100)+"%");
+ if(typeof controls.weirdness==="number")bits.push("Weirdness ~"+Math.round(controls.weirdness*100)+"%");
+ return bits.length?"Optional sliders in Suno Custom mode: try "+bits.join(" · "):""
+}
 async function loadVocalState(id){
  const r=await request(API_SONGS_VOCAL+"?run_id="+encodeURIComponent(id));
  return r.json()
@@ -420,11 +455,29 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   p.append(guard);return p
  }
  const presets=()=>vocalInfo?.cast_presets||FALLBACK_CAST_PRESETS;
+ const catalogPresets=()=>Array.isArray(vocalInfo?.creative_presets)&&vocalInfo.creative_presets.length?vocalInfo.creative_presets:FALLBACK_CREATIVE_PRESETS;
+ const findCatalogPreset=id=>catalogPresets().find(x=>x.id===id)||null;
  const clonePresets=key=>(presets()[key]||FALLBACK_CAST_PRESETS[key]||FALLBACK_CAST_PRESETS.solo).map(v=>({...v}));
  const voiceDrafts={};
  if(seed?.cast_type&&Array.isArray(seed.voices)&&seed.voices.length){
   voiceDrafts[seed.cast_type]=seed.voices.map(v=>({...v}))
  }
+
+ let activePresetMeta=seed?.preset?{...seed.preset,suggested_controls:{...(seed.preset.suggested_controls||{})}}:null;
+ let activePresetCastType=activePresetMeta?(seed?.cast_type||findCatalogPreset(activePresetMeta.id)?.cast_type||"solo"):null;
+ const presetOptions=[["","None — custom vocal setup"],...catalogPresets().map(cp=>[cp.id,presetOptionLabel(cp)])];
+ if(activePresetMeta&&!presetOptions.some(([v])=>v===activePresetMeta.id)){
+  presetOptions.push([activePresetMeta.id,activePresetMeta.label])
+ }
+ const [prb,presetSel]=selectField("Voice & sound preset (optional)",presetOptions,activePresetMeta?.id||"");
+
+ const initialCatPreset=activePresetMeta?findCatalogPreset(activePresetMeta.id):null;
+ let musicDraft=seed?.musical_style?{...seed.musical_style}:initialCatPreset?{...initialCatPreset.music}:null;
+ let presetExcludeDraft=activePresetMeta?(seed?.fields?.exclude||mergeClientExclusions(project.exclude||"",initialCatPreset?.exclude||"")):"";
+ const styleFromSavedPreset=Boolean(seed?.musical_style&&typeof seed?.fields?.style==="string"&&(project.style||"")===seed.fields.style);
+ let keepExistingStyle=hasNonVocalStyleClauses(project.style||"")&&!styleFromSavedPreset;
+ let userPickedModel=Boolean(seed?.model);
+
  const [cb,cast]=selectField("Vocal setup",Object.entries(VOCAL_CAST_LABELS),seed?.cast_type||"solo");
  const [singleRow,singleBox]=checkOption("One singer performs both clean and harsh parts");
  singleBox.checked=Boolean(seed?.single_singer_multi_mode);
@@ -438,11 +491,23 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   }
  }
  let previewData=null,requestSeq=0;
- const epoch=viewEpoch,voicesHost=el("div","","stack"),sectionsHost=el("div","","vocal-sections"),previewHost=el("div","","stack"),output=el("div","","stack");
+ const epoch=viewEpoch,presetInfoHost=el("div","","stack"),voicesHost=el("div","","stack"),presetMusicHost=el("div","","stack"),writingTipsHost=el("div","","stack"),sectionsHost=el("div","","vocal-sections"),previewHost=el("div","","stack"),output=el("div","","stack");
 
  function currentVoices(){
   if(!voiceDrafts[cast.value])voiceDrafts[cast.value]=clonePresets(cast.value);
   return voiceDrafts[cast.value]
+ }
+ function applyCatalogPresetToDraft(cp){
+  activePresetMeta={id:cp.id,version:cp.version,category:cp.category,label:cp.label,suggested_controls:{...(cp.suggested_controls||{})}};
+  activePresetCastType=cp.cast_type;
+  cast.value=cp.cast_type;
+  singleBox.checked=Boolean(cp.single_singer_multi_mode);
+  voiceDrafts[cp.cast_type]=(cp.voices||[cp.voice]).map(v=>({...v}));
+  musicDraft={...cp.music};
+  presetExcludeDraft=mergeClientExclusions(project.exclude||"",cp.exclude||"");
+  keepExistingStyle=hasNonVocalStyleClauses(project.style||"");
+  if(!userPickedModel&&cp.recommended_model)model.value=cp.recommended_model;
+  sectionPlans=new Map()
  }
  function updateArt(){
   const single=cast.value==="solo"||(cast.value==="clean_harsh_contrast"&&singleBox.checked);
@@ -452,6 +517,87 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   if(cast.value!=="clean_harsh_contrast")singleBox.checked=false
  }
  function clearPreview(){previewData=null;previewHost.replaceChildren()}
+
+ function renderPresetDetails(){
+  presetInfoHost.replaceChildren();
+  presetMusicHost.replaceChildren();
+  writingTipsHost.replaceChildren();
+  if(!activePresetMeta)return;
+  const catMatch=findCatalogPreset(activePresetMeta.id);
+  const desc=catMatch?.description||"Editable voice and backing prompt settings.";
+  const controls=activePresetMeta.suggested_controls||catMatch?.suggested_controls||{};
+  const info=el("div","","vocal-preset-note");
+  add(info,el("p",desc,"result-text"),el("p","Editable text prompts only — presets guide vocal style, not an exact accent or voice. Delivery varies in Suno, so compare both clips Suno generates.","hint"));
+  const sliderHint=formatSuggestedSliders(controls);
+  if(sliderHint)info.append(el("p",sliderHint,"hint"));
+  if(catMatch&&typeof activePresetMeta.version==="number"&&catMatch.version>activePresetMeta.version){
+   add(info,el("p","Using the preset settings saved with this song. Refreshing updates the preset's voice and sound fields here without changing your lyrics.","hint"),btn("Refresh preset settings",()=>{
+    applyCatalogPresetToDraft(catMatch);
+    updateArt();clearPreview();renderPresetDetails();renderVoices();renderSections();
+    notice("Preset voice and sound settings refreshed. Your lyrics are unchanged.")
+   },"small"))
+  }
+  presetInfoHost.append(info);
+
+  if(musicDraft){
+   const hasSongStyle=hasNonVocalStyleClauses(project.style||"");
+   const mCard=el("details","","vocal-voice-card"),mSum=el("summary"),mLeft=el("span","Backing sound & exclusions"),mRight=el("span",(hasSongStyle&&keepExistingStyle?"Keeping song style · Edit":"Using preset sound · Edit"));
+   add(mSum,mLeft,mRight);
+   const mBody=el("div","","vocal-voice-body");
+   const musicInputs=[];
+   if(hasSongStyle){
+    const [keepRow,keepBox]=checkOption("Keep my song's current Style text (add voice cues and exclusions only — uncheck to use preset backing sound below)");
+    keepBox.checked=keepExistingStyle;
+    keepBox.addEventListener("change",()=>{
+     keepExistingStyle=keepBox.checked;
+     mRight.textContent=keepExistingStyle?"Keeping song style · Edit":"Using preset sound · Edit";
+     for(const inp of musicInputs)inp.disabled=keepExistingStyle;
+     clearPreview()
+    });
+    mBody.append(keepRow)
+   }
+   const musicFields=[
+    ["Genre & mood","genre",220],
+    ["Tempo & groove","pulse",180],
+    ["Instruments","players",260],
+    ["Voice & music interaction","performance",160],
+    ["Section build & dynamics","arc",220],
+    ["Mix & space","mix",220]
+   ];
+   for(const [lbl,key,max] of musicFields){
+    const [fb,inp]=field(lbl,musicDraft[key]||"",{max});
+    inp.disabled=hasSongStyle&&keepExistingStyle;
+    inp.addEventListener("input",()=>{musicDraft[key]=inp.value;clearPreview()});
+    musicInputs.push(inp);
+    mBody.append(fb)
+   }
+   const [exb,exInp]=field("Sounds to exclude (added to Exclude)",presetExcludeDraft,{rows:2,max:600});
+   exInp.addEventListener("input",()=>{presetExcludeDraft=exInp.value;clearPreview()});
+   mBody.append(exb);
+   mCard.append(mSum,mBody);
+   presetMusicHost.append(mCard)
+  }
+
+  const tips=catMatch?.writing||[];
+  if(tips.length){
+   const wCard=el("details","","vocal-voice-card"),wSum=el("summary");
+   add(wSum,el("span","Lyric ideas for this style (optional)"),el("span","View ideas"));
+   const wBody=el("div","","vocal-voice-body"),ul=el("ul","","vocal-writing-list");
+   for(const tip of tips)ul.append(el("li",tip));
+   add(wBody,el("p","Your lyrics are never edited automatically — borrow any of these ideas while writing, or skip them completely.","hint"),ul,btn("Add ideas to Reference notes",()=>{
+    const header=activePresetMeta.label+" — lyric ideas:";
+    const block=header+"\n"+tips.map(t=>"- "+t).join("\n");
+    const existing=(project.reference_notes||"").trim();
+    if(existing.includes(block)){notice("These lyric ideas are already in Reference notes.");return}
+    const combined=existing?existing+"\n\n"+block:block;
+    if(combined.length>16000)throw Error("Reference notes are full. Shorten them before adding more.");
+    setField("reference_notes",combined);
+    notice("Lyric ideas added to Reference notes. Save the song to keep them.")
+   },"small"));
+   wCard.append(wSum,wBody);
+   writingTipsHost.append(wCard)
+  }
+ }
 
  function renderVoices(){
   voicesHost.replaceChildren();
@@ -488,7 +634,18 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
    body.insertBefore(gb,body.children[3]);
    card.append(sum,body);voicesHost.append(card)
   });
-  voicesHost.append(btn("Reset voice defaults",()=>{voiceDrafts[cast.value]=clonePresets(cast.value);clearPreview();renderVoices();renderSections();notice("Voice traits reset to preset defaults.")},"small"))
+  voicesHost.append(btn("Reset voice defaults",()=>{
+   const catMatch=activePresetMeta?findCatalogPreset(activePresetMeta.id):null;
+   if(catMatch&&catMatch.cast_type===cast.value){
+    voiceDrafts[cast.value]=(catMatch.voices||[catMatch.voice]).map(v=>({...v}));
+    musicDraft={...catMatch.music};
+    presetExcludeDraft=mergeClientExclusions(project.exclude||"",catMatch.exclude||"");
+    renderPresetDetails()
+   }else{
+    voiceDrafts[cast.value]=clonePresets(cast.value)
+   }
+   clearPreview();renderVoices();renderSections();notice("Voice traits reset to preset defaults.")
+  },"small"))
  }
 
  let lastSectionsSig="";
@@ -573,7 +730,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   previewHost.replaceChildren();
   if(!previewData)return;
   const card=el("div","","breakdown-card"),badges=el("div","","chip-row");
-  add(badges,chip("Preview (not saved yet)"),chip(VOCAL_CAST_LABELS[previewData.cast_type]||"Vocal setup"),chip("Suno "+previewData.model));
+  add(badges,chip("Preview (not saved yet)"),...(previewData.preset?.label?[chip(previewData.preset.label)]:[]),chip(VOCAL_CAST_LABELS[previewData.cast_type]||"Vocal setup"),chip("Suno "+previewData.model));
   card.append(badges);
   renderVocalChecks(card,previewData.checks,previewData.voices.length>1&&!previewData.single_singer_multi_mode);
   for(const w of previewData.warnings||[])card.append(el("p",w,"hint"));
@@ -634,8 +791,8 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   const card=el("div","","breakdown-card"),badges=el("div","","chip-row");
   const stageLabels={needs_review:["Step 1 · Review",false],ready_to_approve:["Step 2 · Approve",false],approved_unsaved:["Step 3 · Save to song",false],suno_ready:["Ready to paste into Suno",true],needs_new_take:["Set aside",false],stale:["Out of date",false],draft_edited:["Edited after approval",false],invalid:["Check failed",false]};
   const [badgeText,badgeDone]=stageLabels[take.stage]||["Draft",false];
-  add(badges,chip(badgeText,badgeDone),chip("Version "+take.take_number),chip(VOCAL_CAST_LABELS[take.cast_type]||"Vocal setup"));
-  add(card,badges,el("p",(VOCAL_CAST_LABELS[take.cast_type]||"Vocal arrangement")+(take.single_singer_multi_mode?" (one singer across both styles)":"")+" · "+(take.sections?.length||0)+" sections · Suno "+take.model,"result-text"));
+  add(badges,chip(badgeText,badgeDone),chip("Version "+take.take_number),...(take.preset?.label?[chip(take.preset.label)]:[]),chip(VOCAL_CAST_LABELS[take.cast_type]||"Vocal setup"));
+  add(card,badges,el("p",(take.preset?.label?take.preset.label+" · ":"")+(VOCAL_CAST_LABELS[take.cast_type]||"Vocal arrangement")+(take.single_singer_multi_mode?" (one singer across both styles)":"")+" · "+(take.sections?.length||0)+" sections · Suno "+take.model,"result-text"));
   renderSectionSummary(card,take);
   renderVocalChecks(card,take.checks,(take.voices?.length||1)>1&&!take.single_singer_multi_mode);
   for(const w of take.warnings||[])card.append(el("p",w,"hint"));
@@ -686,6 +843,8 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
    const settings=el("div","","chip-row");
    add(settings,chip("Suno Custom mode"),chip("Model: "+opts.model),chip(opts.vocal_gender?"Vocal Gender: "+opts.vocal_gender:!opts.single_voice_id_allowed?"Multi-voice: leave Vocal Gender unselected":"Single vocalist"));
    add(card,settings,el("p","Text prompts only — Suno generates the audio. Open Suno Custom mode, choose your model, leave Vocal Gender unselected for multi-voice songs (and skip single-voice Personas), and paste each field one by one below. Suno can still swap or blend voices, so compare both clips Suno generates.","hint"));
+   const takeSliderHint=formatSuggestedSliders(take.preset?.suggested_controls);
+   if(takeSliderHint)card.append(el("p",takeSliderHint,"hint"));
    renderVocalFields(card,take.fields);
    const bottomActions=el("div","","actions"),suno=link("Open Suno","https://suno.com/create","secondary");
    suno.target="_blank";suno.rel="noopener noreferrer";
@@ -706,12 +865,26 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   }
  }
 
+ function presetRequestExtras(){
+  if(!activePresetMeta)return {};
+  const hasSongStyle=hasNonVocalStyleClauses(project.style||"");
+  const extras={
+   preset_selection:activePresetMeta,
+   preserve_existing_style:Boolean(hasSongStyle&&keepExistingStyle)
+  };
+  if(musicDraft)extras.musical_style={...musicDraft};
+  return extras
+ }
+ function effectiveExclude(){
+  return activePresetMeta?(presetExcludeDraft||""):(project.exclude||"")
+ }
+
  const previewBtn=btn("Preview fields",async()=>{
   if(!lyricsInput.value.trim())throw Error("Write or paste your lyrics first before previewing vocal prompts.");
   const id=++requestSeq,target=project;
   previewHost.replaceChildren(el("p","Building vocal preview…","hint"));
   try{
-   const resp=await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"preview",run_id:run.run_id,title:project.title.trim()||"Untitled song",lyrics:lyricsInput.value,cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),existing_style:project.style||"",exclude:project.exclude||"",model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked)})});
+   const resp=await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"preview",run_id:run.run_id,title:project.title.trim()||"Untitled song",lyrics:lyricsInput.value,cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),existing_style:project.style||"",exclude:effectiveExclude(),model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked),...presetRequestExtras()})});
    const data=await resp.json();
    if(epoch!==viewEpoch||id!==requestSeq||project!==target)return;
    previewData=data.preview;renderPreviewCard()
@@ -724,7 +897,7 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   if(dirty)await save();
   if(dirty)throw Error("Save your current edits before building a vocal plan.");
   const id=++requestSeq;
-  const resp=await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"take",run_id:run.run_id,title:project.title.trim()||"Untitled song",cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),exclude:project.exclude||"",model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked),expected_revision:project.revision})});
+  const resp=await request(API_SONGS_VOCAL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"take",run_id:run.run_id,title:project.title.trim()||"Untitled song",cast_type:cast.value,voices:currentVoices(),section_assignments:collectSectionPayload(),exclude:effectiveExclude(),model:model.value,single_singer_multi_mode:Boolean(cast.value==="clean_harsh_contrast"&&singleBox.checked),expected_revision:project.revision,...presetRequestExtras()})});
   const next=await resp.json();
   if(epoch!==viewEpoch||id!==requestSeq)return;
   clearPreview();
@@ -732,9 +905,27 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
   notice("Vocal plan and prompts built. Review them below.")
  },"primary");
 
- cast.addEventListener("change",()=>{sectionPlans=new Map();updateArt();clearPreview();renderVoices();renderSections()});
+ presetSel.addEventListener("change",()=>{
+  const chosenId=presetSel.value;
+  if(!chosenId){
+   activePresetMeta=null;activePresetCastType=null;musicDraft=null;presetExcludeDraft="";
+   voiceDrafts[cast.value]=clonePresets(cast.value);
+   sectionPlans=new Map();
+  }else{
+   const cp=findCatalogPreset(chosenId);
+   if(cp)applyCatalogPresetToDraft(cp)
+  }
+  updateArt();clearPreview();renderPresetDetails();renderVoices();renderSections()
+ });
+ cast.addEventListener("change",()=>{
+  if(activePresetMeta&&cast.value!==activePresetCastType){
+   presetSel.value="";activePresetMeta=null;activePresetCastType=null;musicDraft=null;presetExcludeDraft="";
+   renderPresetDetails()
+  }
+  sectionPlans=new Map();updateArt();clearPreview();renderVoices();renderSections()
+ });
  singleBox.addEventListener("change",()=>{updateArt();clearPreview()});
- model.addEventListener("change",()=>clearPreview());
+ model.addEventListener("change",()=>{userPickedModel=true;clearPreview()});
  lyricsInput.addEventListener("input",()=>{
   clearPreview();
   const nextRows=parseClientLyricSections(lyricsInput.value),sig=JSON.stringify(nextRows.map(r=>[r.index,r.label,r.lineCount]));
@@ -745,8 +936,8 @@ function vocalDirector(lyricsInput,refreshLyricsStats){
 
  const buildActions=el("div","","actions");
  add(buildActions,buildBtn,previewBtn);
- updateArt();renderVoices();renderSections();renderManagedState();
- add(p,cb,singleRow,mb,voicesHost,sectionsHost,buildActions,previewHost,output);
+ updateArt();renderPresetDetails();renderVoices();renderSections();renderManagedState();
+ add(p,prb,presetInfoHost,cb,singleRow,mb,voicesHost,presetMusicHost,writingTipsHost,sectionsHost,buildActions,previewHost,output);
  return p
 }
 function lyrics(){const layout=el("div","","split"),p=panel("Write your lyrics","Start a verse, shape a hook, or refine a line.");const [b,input]=field("Your lyrics",project.lyrics,{rows:18,max:50000,cls:"editor",placeholder:"Start with a line, a verse, or a chorus…"});const bar=el("div","","toolbar");for(const s of ["Verse","Chorus","Bridge","Breakdown","Outro"])bar.append(btn("+ "+s,()=>insertAt(input,"\n["+s+"]\n"),"small"));bar.append(btn("+ Vocal cue",()=>insertAt(input,"\n[Vocal: ]\n[Vocal Delivery: ]\n"),"small"));p.append(bar,b);const stat=el("p","","editor-stats"),outline=el("div","","section-outline");outline.setAttribute("aria-label","Song sections");function update(){const lines=input.value.split("\n"),words=lines.map(x=>x.replace(/\[[^\]]*\]/g,"").trim()).filter(Boolean);const sections=[];let at=0;for(const line of lines){const m=/^\s*\[((?:intro|verse|pre-chorus|chorus|hook|bridge|breakdown|interlude|solo|outro)\b[^\]]*)\]/i.exec(line);if(m)sections.push([m[1],at,line.length]);at+=line.length+1}stat.textContent=words.join(" ").split(/\s+/).filter(Boolean).length+" words · "+words.length+" lyric lines · "+sections.length+" sections";outline.replaceChildren();for(const [label,start,length] of sections)outline.append(btn(label,()=>{input.focus();input.setSelectionRange(start,start+length)},"small"));outline.hidden=!sections.length}input.addEventListener("input",()=>{setField("lyrics",input.value);update()});update();p.insertBefore(outline,b);p.insertBefore(stat,b);add(p,btn("Copy lyrics",()=>copy(input.value,"Lyrics copied"),"quiet"));const side=el("div","","stack");add(side,vocalDirector(input,update),lyricWorkbench(input),collaboration("lyrics",input));add(layout,p,side);$("page").append(layout)}
@@ -995,7 +1186,7 @@ function historyRows(){
   rows.push({id:"saved:"+d.revision,type:"Saved version",label:"Version "+d.revision,at:e.at,data:d,fields:prior?fields.filter(k=>(d[k]||"")!==(prior[k]||"")):fields.filter(k=>d[k]),current:d.revision===project.revision,archived:visibility.get("saved:"+d.revision)===true,description:prior?"Song edit":"First version"});
  }
  for(const c of run.candidates){const d=c.draft,id="candidate:"+c.candidate_id,prior=run.candidates.find(x=>x.candidate_id===d.parent_candidate_id)?.draft,bd=d.breakdown_execution,vd=d.vocal_execution;
-  rows.push({id,type:bd?"Breakdown draft":vd?"Vocal arrangement":"Suggested edit",label:d.title||"Untitled alternative",at:candidateEvents.get(c.candidate_id)?.at||"",data:d,fields:prior?fields.filter(k=>(d[k]||"")!==(prior[k]||"")):fields.filter(k=>d[k]),current:!project.revision&&project.source_candidate_id===c.candidate_id,archived:visibility.get(id)===true,description:bd?(bd.planned_seconds+"s · "+bd.receipt.inputs.bpm+" BPM · Suno "+(d.model||"v6.1")):vd?((VOCAL_CAST_LABELS[vd.validation_receipt?.cast_type]||"Vocal setup")+" · Suno "+(d.model||"v6.1")):(d.revision_note||d.branch||"Song revision"),candidateId:c.candidate_id});
+  rows.push({id,type:bd?"Breakdown draft":vd?"Vocal arrangement":"Suggested edit",label:d.title||"Untitled alternative",at:candidateEvents.get(c.candidate_id)?.at||"",data:d,fields:prior?fields.filter(k=>(d[k]||"")!==(prior[k]||"")):fields.filter(k=>d[k]),current:!project.revision&&project.source_candidate_id===c.candidate_id,archived:visibility.get(id)===true,description:bd?(bd.planned_seconds+"s · "+bd.receipt.inputs.bpm+" BPM · Suno "+(d.model||"v6.1")):vd?(((vd.validation_receipt?.preset_selection?.label?vd.validation_receipt.preset_selection.label+" · ":"")+(VOCAL_CAST_LABELS[vd.validation_receipt?.cast_type]||"Vocal setup"))+" · Suno "+(d.model||"v6.1")):(d.revision_note||d.branch||"Song revision"),candidateId:c.candidate_id});
  }
  return rows.sort((a,b)=>Number(b.current)-Number(a.current)||String(b.at).localeCompare(String(a.at)));
 }

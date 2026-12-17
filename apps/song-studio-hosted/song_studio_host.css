@@ -128,6 +128,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .vocal-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;font-size:13px}
 .vocal-section-head span{font-size:11px;color:var(--muted)}
 .vocal-sections{display:grid;gap:8px;margin:8px 0}
+.vocal-preset-note{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#13181a;display:grid;gap:6px;margin:6px 0}
+.vocal-preset-note p{margin:0}
+.vocal-writing-list{margin:8px 0;padding-left:18px;display:grid;gap:6px;color:var(--text);font-size:13px;line-height:1.5}
 .panel,.song-card,.page-hero{box-shadow:0 10px 26px #0003,inset 0 1px 0 #ffffff09}
 .nav.active,.tabs a.active{box-shadow:inset 0 1px 0 #ffffff14,0 3px 8px #0003}
 .studio-icon{filter:drop-shadow(0 1px 1px #0005)}
