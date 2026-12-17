@@ -191,3 +191,51 @@ def analyze(record_id, expected_artist, expected_title):
                             "Text and LRC onsets do not establish sung meter, syllables, rhyme sounds, vocal technique or section labels.",
                             "Use aggregate patterns as inspiration for original writing; do not copy lyrics.",
                             "No raw lyric text stored or returned."]}
+
+
+def build_reference_receipt(analysis_or_profile=None, *, skip_reason=None, target_genre=None, description=""):
+    """Create a verifiable, non-reconstructive reference receipt (or explicit justified-skip receipt)
+    for reference-directed songwriting workflows.
+    """
+    import hashlib
+    import json
+    from song_studio_reference_features import derive_reference_informed_plan
+
+    if isinstance(analysis_or_profile, dict):
+        if "features" in analysis_or_profile and isinstance(analysis_or_profile["features"], dict):
+            prof = analysis_or_profile["features"].get("structural_profile")
+            ref_meta = analysis_or_profile.get("reference") or {}
+            forbidden = [ref_meta.get(k, "") for k in ("artistName", "trackName", "albumName") if ref_meta.get(k)]
+        elif "section_structure" in analysis_or_profile:
+            prof = analysis_or_profile
+            forbidden = []
+        else:
+            prof = None
+            forbidden = []
+        if isinstance(prof, dict):
+            plan = derive_reference_informed_plan(
+                description,
+                reference_profile=prof,
+                target_genre=target_genre,
+                forbidden_reference_terms=forbidden,
+            )
+            core = {
+                "status": "analyzed_non_reconstructive",
+                "raw_lyrics_stored": False,
+                "structural_profile": prof,
+                "derived_plan": plan,
+            }
+            digest = hashlib.sha256(json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+            return {**core, "receipt_sha256": digest}
+
+    if isinstance(skip_reason, str) and len(skip_reason.strip()) >= 8:
+        core = {
+            "status": "explicit_justified_skip",
+            "raw_lyrics_stored": False,
+            "skip_reason": skip_reason.strip()[:400],
+            "derived_plan": derive_reference_informed_plan(description, target_genre=target_genre),
+        }
+        digest = hashlib.sha256(json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        return {**core, "receipt_sha256": digest}
+
+    raise ValueError("Provide either an aggregate reference analysis/profile or a skip_reason (>= 8 chars).")

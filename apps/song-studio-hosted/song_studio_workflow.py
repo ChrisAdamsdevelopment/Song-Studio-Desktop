@@ -74,6 +74,10 @@ def workflow_contract():
             "deterministic constraints":"automatic candidate checks","targeted revision":"parent candidate and generated diff",
             "selection":"explicit creator declaration bound to exact package hash","standalone Suno translation":"six style components plus cross_field review",
             "knowledge capture":"private feedback and outcome events; canonical promotion remains separately reviewed"},
+        "founder_method_enforcement":{
+            "schema":"songwriterengine-method-enforcement/1",
+            "rule":"A technique being retrieved does not prove it was applied; candidate evaluation records retrieved, declared, and deterministically corroborated techniques while separating deterministic checks, attributed model critique, and actual listening evidence.",
+        },
     }
 
 

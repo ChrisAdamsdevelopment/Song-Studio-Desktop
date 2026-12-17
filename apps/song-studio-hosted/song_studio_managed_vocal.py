@@ -22,6 +22,7 @@ from song_studio_vocal_director import (
     MODELS,
     PERFORMANCE_PATTERNS,
     _strip_existing_vocal_clauses,
+    advise_vocal_phrasing_and_language,
     compile_vocal_direction,
     extract_performed_lyrics,
     normalize_preset_selection,
@@ -242,6 +243,13 @@ def _serialize_compiled_preview(compiled):
         "fields": deepcopy(compiled["fields"]),
         "checks": _format_checks(compiled, True),
         "warnings": list(compiled.get("warnings") or ()),
+        "phrasing_guidance": advise_vocal_phrasing_and_language(
+            compiled["fields"]["lyrics"],
+            cast_type=receipt["cast_type"],
+            voices=receipt.get("voices"),
+            style=compiled["fields"]["style"],
+            preset_selection=receipt.get("preset_selection"),
+        ),
         "provider_options": deepcopy(compiled["provider_options"]),
     }
 
@@ -275,6 +283,13 @@ def _serialize_take(candidate, *, take_number, stage, approved=False, handoff_re
         },
         "checks": checks,
         "warnings": list(compiled.get("warnings") or ()),
+        "phrasing_guidance": advise_vocal_phrasing_and_language(
+            draft["lyrics"],
+            cast_type=receipt["cast_type"],
+            voices=receipt.get("voices"),
+            style=draft["style"],
+            preset_selection=receipt.get("preset_selection"),
+        ),
     }
     if handoff_receipt is not None:
         payload["provider_options"] = deepcopy(compiled["provider_options"])

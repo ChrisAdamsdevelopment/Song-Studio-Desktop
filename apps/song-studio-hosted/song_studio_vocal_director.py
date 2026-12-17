@@ -1684,3 +1684,97 @@ def verify_vocal_package(
         return recompiled == package
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def advise_vocal_phrasing_and_language(
+    lyrics,
+    *,
+    cast_type="solo",
+    voices=None,
+    style="",
+    preset_selection=None,
+):
+    """Produce read-only, musician-facing phrasing and regional language guidance
+    for Vocal Director previews and takes without mutating lyrics or package digests.
+    """
+    from song_studio_lexicon import check_lyric_language_authenticity
+    from song_studio_reference_features import extract_structural_reference_profile
+    from song_studio_regional_presets import assert_sanitized_public_payload
+
+    text = lyrics if isinstance(lyrics, str) else ""
+    style_text = style if isinstance(style, str) else ""
+    preset_id = (preset_selection or {}).get("id", "") if isinstance(preset_selection, dict) else ""
+    low_ctx = f"{style_text} {preset_id} {cast_type}".casefold()
+
+    target_genre = None
+    target_region = None
+    if "atlanta" in low_ctx or "southern" in low_ctx:
+        target_genre = "atlanta_southern_trap"
+        target_region = "us-south-atlanta"
+    elif "uk-drill" in low_ctx or "uk drill" in low_ctx or "grime" in low_ctx:
+        target_genre = "uk_drill"
+        target_region = "uk-london-mle"
+    elif "corrido" in low_ctx:
+        target_genre = "corridos_tumbados"
+    elif "latin" in low_ctx or "spanglish" in low_ctx:
+        target_genre = "latin_trap"
+    elif "metal" in low_ctx or "thrash" in low_ctx or cast_type == "clean_harsh_contrast":
+        target_genre = "extreme_metal"
+    elif "country" in low_ctx or "americana" in low_ctx:
+        target_genre = "country"
+
+    voice_list = voices if isinstance(voices, (list, tuple)) else ()
+    female_harsh = any(
+        isinstance(v, dict)
+        and str(v.get("gender_hint", "")).casefold() == "female"
+        and re.search(r"\b(?:harsh|scream|growl|fry|false[- ]cord|guttural)\b", f"{v.get('action','')} {v.get('timbre','')}".casefold())
+        for v in voice_list
+    )
+
+    profile = extract_structural_reference_profile(text)
+    lang_check = check_lyric_language_authenticity(
+        text,
+        target_genre=target_genre,
+        target_region=target_region,
+        harsh_female_ee_check=female_harsh,
+    )
+
+    notes = []
+    for finding in lang_check["findings"][:4]:
+        notes.append({
+            "category": "regional_and_register_fit",
+            "severity": finding["severity"],
+            "advice": finding["message"],
+        })
+
+    aff = profile["vocal_arrangement_and_affordances"]
+    syn = profile["syntax_enjambment_and_phrase_boundaries"]
+    if aff["inline_parenthetical_line_share"] > 0 and aff["standalone_parenthetical_line_share"] > 0:
+        notes.append({
+            "category": "parenthetical_placement",
+            "severity": "advisory",
+            "advice": (
+                "Your lyrics use both same-line inline (responses) and standalone next-line (responses); "
+                "keep each placement intentional, as standalone lines give cleaner call-and-response separation."
+            ),
+        })
+    if target_genre == "extreme_metal" and syn["words_per_line_median"] > 11.0:
+        notes.append({
+            "category": "genre_phrasing_fit",
+            "severity": "advisory",
+            "advice": (
+                "Long conversational lines (>11 words median) can soften harsh vocal impact; "
+                "consider pairing longer setups with compact 3-6 word payoff lines."
+            ),
+        })
+
+    payload = {
+        "lyrics_modified": False,
+        "phrase_architecture": syn["setup_to_payoff_contrast_profile"],
+        "dominant_vocal_affordance": aff["dominant_vocal_affordance"],
+        "inline_parenthetical_share": aff["inline_parenthetical_line_share"],
+        "standalone_parenthetical_share": aff["standalone_parenthetical_line_share"],
+        "advisories": notes,
+    }
+    assert_sanitized_public_payload(payload, context="vocal_phrasing_guidance")
+    return payload

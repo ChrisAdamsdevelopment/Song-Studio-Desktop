@@ -206,16 +206,19 @@ def retrieve(store,intent,stage,*,context_budget_chars=None):
         try:
             from song_studio_retrieval import retrieve_operational_intelligence
             intel=retrieve_operational_intelligence(store,intent[:24000],stage,context_budget_chars=9000)
-            if intel["techniques"]:
+            result["operational_intelligence_status"]="ok"
+            if intel["techniques"] or intel.get("lexicon_entries"):
                 result["operational_intelligence"]={
                     "policy":intel["policy"],
                     "effective_visibility":intel["effective_visibility"],
                     "techniques":intel["techniques"],
+                    "lexicon_entries":intel.get("lexicon_entries",[]),
                     "conditioning_mode":intel["conditioning"]["mode"],
                     "conditioning_conflicts":intel["conditioning"]["conflicts"],
                     "evidence_disclosures":intel["evidence_disclosures"],
                     "retrieval_receipt":intel["retrieval_receipt"],
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            result["operational_intelligence_status"]="degraded"
+            result["operational_intelligence_degraded_reason"]=f"{type(exc).__name__}: {str(exc)[:160]}"
     return result

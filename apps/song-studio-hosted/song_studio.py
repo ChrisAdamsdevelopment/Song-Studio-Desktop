@@ -247,7 +247,34 @@ class Studio:
         p=json.loads(r["package"])
         if sha(p)!=r["package_hash"]:raise ValueError("candidate integrity")
         return p,json.loads(r["validation"]),r["package_hash"]
-    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown",breakdown=None,vocal_direction=None):
+    def _evaluate_candidate_methods(self,c,rid,m,active,p,cid=None,ph=None):
+        from song_studio_method_enforcement import evaluate_candidate_method_application
+        retrieved_tids=[]
+        bg_events=self._events(c,rid,"background_retrieved")
+        if bg_events:
+            op_intel=(bg_events[-1]["data"].get("operational_intelligence") or {})
+            retrieved_tids=[t["id"] for t in op_intel.get("techniques",[]) if isinstance(t,dict) and "id" in t]
+        decls=p.get("method_declarations") or {}
+        reviews_list=list(self._reviews(c,rid,cid,ph).values()) if (cid and ph) else []
+        listening_ev=None
+        if cid:
+            for fev in reversed(self._events(c,rid,"creator_feedback")):
+                fdata=fev["data"]
+                if fdata.get("candidate_id")==cid and isinstance(fdata.get("outcome"),dict):
+                    listening_ev=fdata["outcome"]
+                    break
+        return evaluate_candidate_method_application(
+            {"request":m["brief"],"mode":m["mode"],"source_text":m["source"],"protected":m["protected"],"forbidden":m["forbidden"]},
+            {k:p[k] for k in ("title","lyrics","style","exclude")},
+            retrieved_technique_ids=retrieved_tids,
+            declared_applied_techniques=decls.get("applied_techniques") or (),
+            declared_overrides=decls.get("technique_overrides") or (),
+            reference_receipt=decls.get("reference_receipt"),
+            reference_skip_reason=decls.get("reference_skip_reason"),
+            model_critique_reviews=reviews_list,
+            listening_evidence=listening_ev,
+        )
+    def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown",breakdown=None,vocal_direction=None,applied_techniques=None,technique_overrides=None,reference_receipt=None,reference_skip_reason=None):
         bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(exclude,2000,"exclude",False);bounded(model,200,"model")
         if writer not in ("declared_external","synthetic_fixture"):raise ValueError("invalid writer provenance")
         if breakdown is not None and vocal_direction is not None:raise ValueError("cannot combine instrumental breakdown and vocal direction")
@@ -277,6 +304,13 @@ class Studio:
                 p["arrangement_note"]=breakdown["package"]["arrangement_note"]
             if vocal_direction is not None:
                 p["vocal_execution"]=vocal_direction
+            if any(x is not None for x in (applied_techniques,technique_overrides,reference_receipt,reference_skip_reason)):
+                clean_applied=string_list(list(applied_techniques),40,"applied techniques") if applied_techniques is not None else []
+                clean_overrides=string_list(list(technique_overrides),20,"technique overrides") if technique_overrides is not None else []
+                clean_skip=bounded(reference_skip_reason,500,"reference skip reason",False) if reference_skip_reason is not None else None
+                if reference_receipt is not None and not isinstance(reference_receipt,dict):
+                    raise ValueError("invalid reference receipt")
+                p["method_declarations"]={"applied_techniques":clean_applied,"technique_overrides":clean_overrides,"reference_receipt":reference_receipt,"reference_skip_reason":clean_skip}
             if parent_candidate_id is not None:
                 bounded(revision_note,8000,"revision note")
                 parent,_,_=self._raw_candidate(c,rid,parent_candidate_id)
@@ -288,7 +322,8 @@ class Studio:
             v=validate(m,p);cid=uuid.uuid4().hex;ph=sha(p)
             c.execute("INSERT INTO candidates VALUES(?,?,?,?,?,?)",(cid,rid,canonical(p),ph,canonical(v),now()))
             self.event(c,rid,"candidate_checked",{"candidate_id":cid,"package_sha256":ph,"pass":v["pass"],"writer":writer})
-        return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"validation":v,"draft":p,"package":None}
+            method_enf=self._evaluate_candidate_methods(c,rid,m,active,p,cid,ph)
+        return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"validation":v,"method_enforcement":method_enf,"draft":p,"package":None}
     def submit_breakdown(self,rid,title,duration=30,profile="deathcore",bpm=160,model="v6.1"):
         from song_studio_breakdown import build_breakdown,PROFILES
         if model not in ("v6.1","v6.1-wild","v6","v6-wild"):raise ValueError("unsupported model")
@@ -323,7 +358,8 @@ class Studio:
             p,v,ph,pins,m=self._candidate(c,rid,cid)
             if dimension not in required_reviews(m["mode"]):raise ValueError("dimension not applicable")
             stages=self._stages(c,rid,m)
-            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"topics":TOPICS[dimension],"brief":m["brief"],"intent":stages["intent"]["payload"],"concept":stages.get("concept",{}).get("payload"),"candidate":{k:p[k] for k in ("title","lyrics","style","exclude")},"hard_checks":v,"instruction":"Review this exact text and brief; literal quote anchors, concrete effect/action for each topic; retain or revise. Declare independence truthfully."}
+            method_enf=self._evaluate_candidate_methods(c,rid,m,stages,p,cid,ph)
+            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"topics":TOPICS[dimension],"brief":m["brief"],"intent":stages["intent"]["payload"],"concept":stages.get("concept",{}).get("payload"),"candidate":{k:p[k] for k in ("title","lyrics","style","exclude")},"hard_checks":v,"method_enforcement":method_enf,"instruction":"Review this exact text and brief; literal quote anchors, concrete effect/action for each topic; retain or revise. Declare independence truthfully."}
     def record_review(self,rid,cid,package_sha256,dimension,findings,recommendation,reviewer="conversation-assistant",model="unknown",independent=False):
         bounded(reviewer,200,"reviewer");bounded(model,200,"model")
         if recommendation not in ("retain","revise") or type(independent) is not bool:raise ValueError("invalid review")
@@ -468,9 +504,21 @@ class Studio:
             active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
             background=self._background(c,rid,m,active,"resume") if current else None
             return {"background_methods":background,"run_id":rid,"manifest":m,"knowledge":pins,"knowledge_sha256":sha(pins),"current":current,"active_stages":active,"next_stage":next((k for k in required_stages(m["mode"]) if k not in active),None),"events":events,"candidates":rows,"working_copy":self._working_copy(c,rid,m)}
+    def evaluate_candidate(self,rid,cid):
+        with transaction(self.db) as c:
+            m,_,_=self._load(c,rid,False);p,_,ph=self._raw_candidate(c,rid,cid)
+            active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
+            return self._evaluate_candidate_methods(c,rid,m,active,p,cid,ph)
     def compare(self,rid):
         run=self.get_run(rid)
-        return {"run_id":rid,"current":run["current"],"candidates":run["candidates"],"note":"Compare actual drafts, hard checks and attributed reviews; no automatic artistic ranking."}
+        enriched=[]
+        with transaction(self.db) as c:
+            m,_,_=self._load(c,rid,False)
+            active=self._stages(c,rid,m) if m.get("workflow")==VERSION else {}
+            for row in run["candidates"]:
+                enf=self._evaluate_candidate_methods(c,rid,m,active,row["draft"],row["candidate_id"],row["package_sha256"])
+                enriched.append({**row,"method_enforcement":enf})
+        return {"run_id":rid,"current":run["current"],"candidates":enriched,"note":"Compare actual drafts, hard checks, method enforcement receipts, and attributed reviews; no automatic artistic ranking."}
 
 def main():
     parser=argparse.ArgumentParser(description="Local songwriting studio; JSON requests, no provider calls.")

@@ -25,6 +25,7 @@ from song_studio_genre_conditioning import (
     analyze_genre_conditioning,
     recommend_timing_profile,
 )
+from song_studio_lexicon import lookup_lexicon
 from song_studio_reference_features import derive_reference_informed_plan
 from song_studio_technique_registry import (
     bind_registry_to_store,
@@ -82,6 +83,15 @@ SYNONYM_EXPANSIONS = {
     "guttural": ("harsh", "growl", "extreme", "metal", "scream"),
     "breakdown": ("short-form", "half-time", "chugs", "palm-muted", "bar-budget"),
     "reference": ("reference-informed", "stylistic", "dna", "structural", "original"),
+    "betrayal": ("satire", "hypocrisy", "contradiction", "subtext", "corridos"),
+    "double-time": ("rap", "cadence", "staccato", "drill", "pocket"),
+    "ad-lib": ("parentheses", "parenthetical", "secondary", "backing"),
+    "adlib": ("parentheses", "parenthetical", "secondary", "backing"),
+    "insult": ("punchline", "satire", "wordplay", "battle", "understatement"),
+    "introspective": ("metaphor", "emotional", "narrative", "restraint"),
+    "vibrato": ("inflection", "expressive", "vocal", "sustained", "delivery"),
+    "inflection": ("pitch", "expressive", "vocal", "phrasing", "delivery"),
+    "tritone": ("dissonant", "interval", "metal", "motif", "chugs"),
 }
 
 NEGATION_SPAN_RE = re.compile(
@@ -389,6 +399,31 @@ def _render_compact_technique(tech):
     }
 
 
+def _render_compact_lexicon_entry(item):
+    """Render a compact, sanitized lexicon entry for operational retrieval packets."""
+    return {
+        "id": item["id"],
+        "revision": item["revision"],
+        "term": item["term"],
+        "meaning": item["meaning"][:140],
+        "meaning_type": item["meaning_type"],
+        "language": item["language"],
+        "region": item["region"],
+        "register": item["register"],
+        "semantic_category": item["semantic_category"],
+        "usage_context": item["usage_context"],
+        "affect_tags": item["affect_and_style_tags"][:4],
+        "syllables": item["pronunciation"]["syllables"],
+        "stress_pattern": item["pronunciation"]["stress_pattern"],
+        "phones_or_ipa": item["pronunciation"]["phones_or_ipa"],
+        "assonant_rhyme": item["rhyme"]["assonant_vowel_family"],
+        "collocations": item["collocations"][:2],
+        "vocal_effect_cues": item["performance_associations"]["vocal_effect_cues"][:3],
+        "evidence_status": item["evidence_status"],
+        "use_when": item["applicability_boundaries"]["use_when"][:120],
+    }
+
+
 def _focused_record_excerpt(record, query_tokens, max_chars):
     """Extract the highest-signal complete paragraphs from a canonical record under max_chars."""
     content = record.get("content", "")
@@ -428,6 +463,7 @@ def retrieve_operational_intelligence(
     context_budget_chars=12000,
     max_techniques=8,
     max_records=5,
+    max_lexicon_entries=4,
     include_contested=False,
     lyrics="",
     style="",
@@ -704,6 +740,33 @@ def retrieve_operational_intelligence(
             ],
         })
 
+    # Retrieve relevant structured musical lexicon entries within remaining budget
+    selected_lexicon = []
+    if not instrumental and max_lexicon_entries > 0:
+        inferred_mature = bool(
+            re.search(r"\b(?:mature|somber|grief|mourning|funeral|eulogy|solemn|elegy)\b", low_intent)
+        )
+        lex_hits = lookup_lexicon(
+            intent,
+            mature_context=inferred_mature,
+            include_cautionary=False,
+            include_meta_cues=(stage in ("style", "package")),
+        )[:max_lexicon_entries]
+        for litem in lex_hits:
+            c_lex = _render_compact_lexicon_entry(litem)
+            lex_len = len(json.dumps(c_lex, ensure_ascii=False, separators=(",", ":")))
+            if used_chars + lex_len > context_budget_chars:
+                # Trim tail of last record excerpt slightly if > 650 chars so lexicon guidance fits budget cleanly
+                if selected_records and len(selected_records[-1]["guidance_excerpt"]) > lex_len + 450:
+                    trim_by = lex_len + 16
+                    old_ex = selected_records[-1]["guidance_excerpt"]
+                    new_ex = old_ex[: len(old_ex) - trim_by]
+                    selected_records[-1]["guidance_excerpt"] = new_ex
+                    used_chars -= len(old_ex) - len(new_ex)
+            if used_chars + lex_len <= context_budget_chars:
+                selected_lexicon.append(c_lex)
+                used_chars += lex_len
+
     # Collect unverified primary-source & missing/contradictory evidence disclosures
     unverified_sources = []
     seen_sids = set()
@@ -764,6 +827,7 @@ def retrieve_operational_intelligence(
             "conditioning_mode": conditioning["mode"],
         },
         "selected_technique_ids": [t["id"] for t in rendered_techs],
+        "selected_lexicon_ids": [x["id"] for x in selected_lexicon],
         "selected_record_pins": [{"id": r["id"], "revision": r["revision"], "sha256": r["sha256"]} for r in selected_records],
         "suppressed_count": len(suppressed),
         "suppressed_sample": suppressed[:12],
@@ -781,6 +845,7 @@ def retrieve_operational_intelligence(
         "stage": stage,
         "effective_visibility": eff_vis,
         "techniques": rendered_techs,
+        "lexicon_entries": selected_lexicon,
         "records": selected_records,
         "conditioning": conditioning,
         "reference_plan": ref_plan,

@@ -1752,7 +1752,7 @@ _DEFAULT_TECHNIQUES = (
             "genres_conventional": ["metal", "metalcore", "thrash", "groove-metal", "polyrhythmic-metal"],
             "genres_hybrid_experimental": ["industrial", "deathcore", "electronic-trap"],
             "languages": ["all"],
-            "vocal_modes": ["harsh_scream_growl", "clean_singing", "duet_multi_vocal", "instrumental"],
+            "vocal_modes": ["harsh_scream_growl", "clean_singing", "duet_multi_vocal", "instrumental_none"],
             "applicable_models": ["model-independent", "suno-v6-family"],
             "tested_contexts": ["Modern heavy guitar/drum arrangement direction and intro/register conditioning reviews"],
             "transfer_status": "genre_conditioned",
