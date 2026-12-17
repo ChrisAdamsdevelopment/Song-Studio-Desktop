@@ -40,6 +40,7 @@ def customer_workspace_routes(
     secure_headers,
     *,
     billing_enabled=False,
+    metered_enabled=False,
 ):
     def json_resp(data, status=200):
         r = secure_headers(JSONResponse(data, status_code=status))
@@ -74,7 +75,7 @@ def customer_workspace_routes(
                 "resource": customer_auth.audience,
                 "scope": "openid " + CUSTOMER_SCOPE,
                 "billing_enabled": bool(billing_enabled),
-                "ai_assistant_enabled": False,
+                "ai_assistant_enabled": bool(metered_enabled),
                 "membership": {
                     "price_cents": PRICE_CENTS,
                     "currency": CURRENCY,
@@ -100,7 +101,7 @@ def customer_workspace_routes(
                     "created": state["created"],
                     "workspace_ready": True,
                     "billing_enabled": bool(billing_enabled),
-                    "ai_assistant_enabled": False,
+                    "ai_assistant_enabled": bool(metered_enabled),
                 }
             )
         except PermissionError:
@@ -124,7 +125,7 @@ def customer_workspace_routes(
                         "Membership & credits (sandbox)" if billing_enabled else "No subscription needed"
                     ),
                     "billing_enabled": bool(billing_enabled),
-                    "ai_assistant_enabled": False,
+                    "ai_assistant_enabled": bool(metered_enabled),
                 }
             )
         except PermissionError:

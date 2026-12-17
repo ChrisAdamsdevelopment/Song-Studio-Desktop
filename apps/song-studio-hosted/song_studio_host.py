@@ -124,7 +124,7 @@ async def body_json(request):
         if len(data)>MAX_BYTES:raise ValueError("workspace exceeds import limit")
     return json.loads(data)
 
-def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None,customer_billing=None,customer_workspaces=None):
+def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,customer_accounts=None,customer_verifier=None,customer_billing=None,customer_workspaces=None,customer_metered=None):
     if settings is None:
         try:settings=Settings.from_env()
         except ValueError:
@@ -432,13 +432,21 @@ def create_app(settings=None,workspace=None,verifier=None,*,customer_auth=None,c
         if customer_auth is None or customer_workspaces.owner_hash!=s.owner or getattr(customer_workspaces,"dsn",None)==s.dsn:
             raise ValueError("Customer workspaces require separate customer authentication and storage")
         customer_workspaces.initialize()
+    if customer_metered is not None:
+        from song_studio_metered_http import QuotedEdit
+        if not isinstance(customer_metered,QuotedEdit) or customer_auth is None or customer_metered.billing is not customer_billing or customer_metered.edit.workspaces is not customer_workspaces:
+            raise ValueError("Metered editing requires matching sandbox services")
+        customer_metered.initialize()
     app=server.streamable_http_app()
+    if customer_metered is not None:
+        from song_studio_metered_http import metered_routes
+        app.router.routes.extend(metered_routes(customer_metered,customer_verifier,secure_headers))
     if customer_billing is not None:
         from song_studio_billing_http import billing_routes
         app.router.routes.extend(billing_routes(customer_billing,customer_verifier,secure_headers))
     if customer_workspaces is not None:
         from song_studio_customer_http import customer_workspace_routes
-        app.router.routes.extend(customer_workspace_routes(customer_workspaces,customer_verifier,customer_auth,s,secure_headers,billing_enabled=customer_billing is not None))
+        app.router.routes.extend(customer_workspace_routes(customer_workspaces,customer_verifier,customer_auth,s,secure_headers,billing_enabled=customer_billing is not None,metered_enabled=customer_metered is not None))
     matches=[i for i,r in enumerate(app.router.routes) if isinstance(r,Route) and r.path=="/mcp"]
     if len(matches)!=1:raise RuntimeError("MCP route not found")
     i=matches[0];r=app.router.routes[i]
