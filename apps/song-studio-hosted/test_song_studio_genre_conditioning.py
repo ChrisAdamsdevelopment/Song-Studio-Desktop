@@ -96,6 +96,17 @@ class GenreConditioningTests(unittest.TestCase):
             {c["code"] for c in stop_repeat["conflicts"]},
         )
 
+    def test_scoped_exclusion_and_performed_response(self):
+        r=analyze_genre_conditioning("Extreme metal female guttural growls and parenthesized backing response",lyrics="I won't go (SCREAM!)",exclude="opening filler ad-libs, extended intro, clean singing")
+        codes={c["code"] for c in r["conflicts"]}
+        self.assertNotIn("parenthetical_stage_direction_leak",codes)
+        self.assertNotIn("exclude_blocks_parenthetical_secondary_vocal",codes)
+        r=analyze_genre_conditioning("Extreme metal, female harsh vocals, no vocal chops",lyrics="Cut the cord (CUT!)",exclude="synthetic vocal chops")
+        self.assertNotIn("vocal_chops_stabs",r["detected_effects"])
+        self.assertNotIn("exclude_blocks_requested_vocal_stabs",{c["code"] for c in r["conflicts"]})
+        r=analyze_genre_conditioning("Vocal chops in trap",exclude="vocals, long ballad verses")
+        self.assertIn("exclude_blocks_requested_vocal_stabs",{c["code"] for c in r["conflicts"]})
+
     def test_humanization_vs_random_jitter_vs_machine_tight_quantization(self):
         comp = compare_timing_paradigms()
         self.assertEqual(

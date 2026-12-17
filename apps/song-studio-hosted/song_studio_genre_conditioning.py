@@ -114,9 +114,8 @@ EFFECT_PROFILES = {
             "Provide aggressive rhythmic backing transients (syncopated low chugs, industrial percussion, or distorted 808 hits) under harsh vocal passages rather than sparse acoustic fingerpicking alone.",
         ],
         "observed_behavior": (
-            "Firsthand creator iterations (including extreme-metal lyric-vs-delivery tests) show that imposing harsh vocal instructions onto conversational "
-            "narrative lyrics or repeating a single harsh word ('stop, stop, stop') fails to produce convincing niche extreme-metal vocal performance; "
-            "female low harsh growls also require stronger local + Style reinforcement than clean singing."
+            "Creator reports suggest that lyric wording and delivery cues interact in extreme metal. The single-word repetition example is an illustration, not a tested audio result. "
+            "Whether local and Style reinforcement improves low harsh vocals requires controlled audio comparison."
         ),
         "unverified_explanation": (
             "Hypothesis only (unverified): learned joint text-audio representations may couple vocal distortion timbre with characteristic clause lengths, "
@@ -274,7 +273,9 @@ def detect_effects(text):
     low = (text or "").casefold()
     matched = []
     for effect_id, spec in EFFECT_PROFILES.items():
-        if any(re.search(pat, low) for pat in spec["patterns"]):
+        # A bounded local negation heuristic, not a full natural-language parser.
+        hits=[m for pat in spec["patterns"] for m in re.finditer(pat,low)]
+        if any(not re.search(r"\b(?:no|without|avoid|exclude|omit)\s+(?:[a-z-]+\s+){0,2}$",low[:m.start()]) for m in hits):
             matched.append(effect_id)
     return matched
 
@@ -297,7 +298,8 @@ def inspect_lyric_vocal_affordances(lyrics, *, target_genres=(), target_effects=
         return {"metrics": metrics, "conflicts": conflicts}
 
     for span in PAREN_SPAN_RE.findall(lyrics):
-        if STAGE_DIRECTION_IN_PARENS_RE.search(span):
+        # A performed emphatic word or phrase is not automatically a stage cue.
+        if STAGE_DIRECTION_IN_PARENS_RE.search(span) and not (span.strip().isupper() or re.search(r"[!?]$",span.strip())):
             metrics["parenthetical_stage_direction_leaks"].append(span.strip()[:80])
     if metrics["parenthetical_stage_direction_leaks"]:
         conflicts.append({
@@ -345,7 +347,7 @@ def inspect_lyric_vocal_affordances(lyrics, *, target_genres=(), target_effects=
             "severity": "warning",
             "message": (
                 f"Single-token repetition dominates lyrics ({dom_share:.0%} identical token share). "
-                "Even harsh phonemes fail to generate a compelling vocal performance without phrase contour, stress alternation, and syntactic movement."
+                "Harsh phonemes alone do not establish a compelling performance. Check intentional repetition, phrase contour and realized audio."
             ),
         })
 
@@ -358,8 +360,8 @@ def inspect_lyric_vocal_affordances(lyrics, *, target_genres=(), target_effects=
             "code": "conversational_prose_vs_harsh_metal_affordance",
             "severity": "warning",
             "message": (
-                "Long conversational/narrative clause structure conflicts with extreme-metal harsh vocal affordances. "
-                "Condense lines into compact 3–7 word visceral rhythmic declarations with crisp consonant attacks, or assign narrative lines to clean-sung verses."
+                "Long conversational/narrative clauses may be harder to fit to the requested harsh delivery. "
+                "Consider shorter phrase groups, rhythmic attacks or sectional contrast only when consistent with the intended vocal arrangement."
             ),
         })
 
@@ -407,13 +409,14 @@ def analyze_genre_conditioning(
     conflicts = list(affordance_report["conflicts"])
     low_ex = (exclude or "").casefold()
 
-    if "vocal_chops_stabs" in effects and re.search(r"\b(?:vocals?|singing)\b", low_ex) and "ballad" not in low_ex and "verses" not in low_ex:
+    exclusions={re.sub(r"^(?:no|without|exclude)\s+","",x.strip()).strip(" .") for x in re.split(r"[,;\n]",low_ex) if x.strip()}
+    if "vocal_chops_stabs" in effects and (exclusions & {"vocals","vocal","singing","all vocals","all singing","vocal chops","vocal stabs","synthetic vocal chops"}):
         conflicts.append({
             "code": "exclude_blocks_requested_vocal_stabs",
             "severity": "error",
             "message": "Global Exclude contains 'vocals/singing', which suppresses requested vocal stabs/chops. Exclude 'long sung ballad verses' instead.",
         })
-    if "parenthetical_secondary_vocal" in effects and re.search(r"\b(?:ad[- ]?libs?|backing\s+vocals?)\b", low_ex):
+    if "parenthetical_secondary_vocal" in effects and (exclusions & {"ad-libs","adlibs","ad libs","backing vocals","backing vocal","all vocals","vocals","all ad-libs","all backing vocals"}):
         conflicts.append({
             "code": "exclude_blocks_parenthetical_secondary_vocal",
             "severity": "error",
