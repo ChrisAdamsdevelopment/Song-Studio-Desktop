@@ -41,7 +41,7 @@ def check_context(ws,run_id,expected_revision,field,start,end,selected,draft_sha
         raise ValueError("Song or music methods changed. Request a fresh suggestion.")
     return {"status":"current"}
 
-def suggest(ws,run_id,expected_revision,field,start,end,selected,goal,confirmation,*,provider_factory=NvidiaText):
+def suggest(ws,run_id,expected_revision,field,start,end,selected,goal,confirmation,*,provider_factory=NvidiaText,config=None):
     if confirmation!=CONFIRM:raise ValueError("Explicit request for one NVIDIA suggestion required.")
     if field not in ("lyrics","style") or type(expected_revision) is not int or expected_revision<0:
         raise ValueError("Invalid draft revision or field.")
@@ -50,7 +50,7 @@ def suggest(ws,run_id,expected_revision,field,start,end,selected,goal,confirmati
     if not isinstance(selected,str) or len(selected)>3000 or not isinstance(goal,str) or not 1<=len(goal.strip())<=1000:
         raise ValueError("Select up to 3000 characters and describe the requested edit.")
     if field=="lyrics" and not selected.strip():raise ValueError("Select a lyric passage first.")
-    cfg=status()
+    cfg=status() if config is None else config
     if not cfg["enabled"]:return {"status":"not_configured","message":"The in-studio AI assistant is not enabled."}
     if not LOCK.acquire(blocking=False):return {"status":"busy","message":"An assistant request is already running."}
     try:
