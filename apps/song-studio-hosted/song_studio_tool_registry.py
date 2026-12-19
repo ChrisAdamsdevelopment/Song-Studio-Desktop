@@ -55,8 +55,8 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         if not verify_vocal_package(result,source_lyrics=lyrics):raise RuntimeError("Vocal direction package validation failed")
         return BreakdownResult(result=result)
     @tool
-    def submit_vocal_direction(run_id:str,title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False,parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,preset_id:str|None=None,musical_style:dict[str,str]|None=None,preserve_existing_style:bool=True)->BreakdownResult:
-        """Compile and persist a verified vocal-direction or creative-preset candidate in a planned compose-mode run while preserving performed lyrics, non-vocal production cues, and existing musical style. Review and explicit creator selection are still required. No provider dispatch."""
+    def submit_vocal_direction(run_id:str,title:str,lyrics:str,cast_type:str="male_female_duet",voices:list[dict[str,Any]]|None=None,section_assignments:list[dict[str,Any]]|None=None,existing_style:str="",exclude:str="",model:str="v6.1",single_singer_multi_mode:bool=False,parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,preset_id:str|None=None,musical_style:dict[str,str]|None=None,preserve_existing_style:bool=True,applied_techniques:list[str]|None=None,technique_overrides:list[str]|None=None,reference_receipt:dict[str,Any]|None=None,reference_skip_reason:str|None=None)->BreakdownResult:
+        """Compile and persist a verified vocal-direction or creative-preset candidate in a planned compose-mode run while preserving performed lyrics, non-vocal production cues, and existing musical style. Optional applied_techniques, technique_overrides, reference_receipt, and reference_skip_reason record verifiable method-enforcement declarations. Review and explicit creator selection are still required. No provider dispatch."""
         from song_studio_vocal_director import compile_vocal_direction,verify_vocal_package
         if preset_id is not None:
             from song_studio_regional_presets import compile_creative_preset
@@ -65,7 +65,7 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
             compiled=compile_vocal_direction(title=title,lyrics=lyrics,cast_type=cast_type,voices=voices,section_assignments=section_assignments,musical_style=musical_style,existing_style=existing_style,exclude=exclude,model=model,single_singer_multi_mode=single_singer_multi_mode)
         if not verify_vocal_package(compiled,source_lyrics=lyrics):raise RuntimeError("Vocal direction package validation failed")
         fields=compiled["fields"]
-        return BreakdownResult(result=studio.submit(run_id,fields["title"],fields["lyrics"],compiled["style_parts"],fields["exclude"],parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model,vocal_direction=compiled))
+        return BreakdownResult(result=studio.submit(run_id,fields["title"],fields["lyrics"],compiled["style_parts"],fields["exclude"],parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model,vocal_direction=compiled,applied_techniques=applied_techniques,technique_overrides=technique_overrides,reference_receipt=reference_receipt,reference_skip_reason=reference_skip_reason))
     @tool
     def start_song(brief:str,mode:str="compose",source:str="",protected:list[str]|None=None,ratio:float|None=None,tolerance:float=.03,forbidden:list[str]|None=None,editable_lines:list[int]|None=None,compression_metric:str="words",revision_mode:str|None=None)->dict:
         """Create song intent and automatically retrieve applicable music methods. Use returned background_methods internally, never ask creator to choose research."""
@@ -75,9 +75,38 @@ def register_song_tools(server,studio,pins_loader,*,authorize=None,local=True,sc
         """Record a creative artifact; plan returns server-pinned pre-draft music methods. Apply internally before submitting. Changes invalidate downstream artifacts."""
         return studio.record_stage(run_id,stage,payload,actor,model)
     @tool
-    def submit_song_candidate(run_id:str,title:str,lyrics:str,genre:str,pulse:str,players:str,performance:str,arc:str,mix:str,exclude:str="",parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,model:str="unknown")->dict:
-        """Submit complete candidate after plan retrieval; use relevant returned methods. Cross-field review must anchor a Knowledge <retrieved ID>: explanation or Knowledge override: reason."""
-        return studio.submit(run_id,title,lyrics,dict(genre=genre,pulse=pulse,players=players,performance=performance,arc=arc,mix=mix),exclude,parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model)
+    def submit_song_candidate(run_id:str,title:str,lyrics:str,genre:str,pulse:str,players:str,performance:str,arc:str,mix:str,exclude:str="",parent_candidate_id:str|None=None,revision_note:str="",branch:str|None=None,model:str="unknown",applied_techniques:list[str]|None=None,technique_overrides:list[str]|None=None,reference_receipt:dict[str,Any]|None=None,reference_skip_reason:str|None=None)->dict:
+        """Submit complete candidate after plan retrieval; use relevant returned methods. Optional applied_techniques, technique_overrides, reference_receipt, and reference_skip_reason record verifiable method-enforcement declarations. Cross-field review must anchor a Knowledge <retrieved ID>: explanation or Knowledge override: reason."""
+        return studio.submit(run_id,title,lyrics,dict(genre=genre,pulse=pulse,players=players,performance=performance,arc=arc,mix=mix),exclude,parent_candidate_id=parent_candidate_id,revision_note=revision_note,branch=branch,model=model,applied_techniques=applied_techniques,technique_overrides=technique_overrides,reference_receipt=reference_receipt,reference_skip_reason=reference_skip_reason)
+    @tool
+    def evaluate_song_candidate(run_id:str,candidate_id:str)->dict:
+        """Evaluate an existing candidate against founder method contracts, retrieved-vs-applied technique corroboration, recorded reviews, and listening evidence without mutating the song."""
+        return studio.evaluate_candidate(run_id,candidate_id)
+    @tool
+    def assist_song_lyrics(lyrics:str="",target_word:str="",line:str="",genre:str|None=None,region:str|None=None,language:str|None=None,mature_context:bool=False,harsh_female_ee_check:bool=False)->dict:
+        """Non-destructive pronunciation, contextual rhyme, musical-lexicon vocabulary, regional language authenticity, and genre-conditioned vocal-phrasing analysis. Never rewrites or mutates user lyrics."""
+        from song_studio_lyric_tools import analyze_line,assist_lyric_passage
+        if not isinstance(lyrics,str) or not isinstance(line,str) or (not lyrics.strip() and not line.strip()):
+            raise ValueError("Provide lyrics or a single line to analyze.")
+        out:dict[str,Any]={"lyrics_preserved_unchanged":True}
+        if lyrics.strip():
+            out["passage"]=assist_lyric_passage(lyrics,target_word=target_word,genre=genre,region=region,language=language,mature_context=mature_context,harsh_female_ee_check=harsh_female_ee_check)
+        if line.strip():
+            out["line"]=analyze_line(line,genre=genre,region=region,language=language,mature_context=mature_context,avoid_high_front_ee=harsh_female_ee_check)
+        return out
+    @tool
+    def extract_structural_reference_profile(reference_lyrics:str="",synced_lrc:str="",target_genre:str|None=None,description:str="",skip_reason:str|None=None)->dict:
+        """Compute a non-reconstructive structural, prosodic, phonological, and vocal-affordance profile plus a verifiable reference_receipt (or justified-skip receipt) for reference-informed songwriting. Stores and returns zero raw lyrics."""
+        from song_studio_lyric_reference import build_reference_receipt
+        from song_studio_reference_features import extract_structural_reference_profile as _extract_profile
+        if isinstance(reference_lyrics,str) and reference_lyrics.strip():
+            if len(reference_lyrics)>50000 or (isinstance(synced_lrc,str) and len(synced_lrc)>80000):
+                raise ValueError("Reference text exceeds analysis size bound.")
+            prof=_extract_profile(reference_lyrics,synced_lrc if isinstance(synced_lrc,str) else "")
+            receipt=build_reference_receipt(prof,target_genre=target_genre,description=description or "")
+            return {"status":"analyzed_non_reconstructive","raw_lyrics_stored":False,"structural_profile":prof,"reference_receipt":receipt}
+        receipt=build_reference_receipt(None,skip_reason=skip_reason,target_genre=target_genre,description=description or "")
+        return {"status":receipt["status"],"raw_lyrics_stored":False,"structural_profile":None,"reference_receipt":receipt}
     @tool
     def get_song_critique_context(run_id:str,candidate_id:str,dimension:str)->dict:
         """Retrieve bounded exact candidate context for one review dimension."""

@@ -27,7 +27,7 @@ DOCS=("AGENTS.md","README.md","ARCHITECTURE.md","RESEARCH_METHOD.md","CURRENT_HA
 JOURNAL_SUFFIXES=frozenset((".md",".json",".jsonl",".txt",".py"))
 JOURNAL_ARTIFACT_SUFFIXES=frozenset((".png",".jpg",".jpeg",".webp",".svg",".pdf",".docx",".js",".b64"))
 FORBIDDEN_SECRET_SUFFIXES=frozenset((".pem",".key",".pfx",".p12",".kdbx"))
-READS=frozenset(("get_run","compare","package","critique_context"))
+READS=frozenset(("get_run","compare","package","critique_context","evaluate_candidate"))
 WRITES=frozenset(("start","create_song","record_stage","submit","record_review","select","feedback","save_working_copy","set_history_archived","prepare_suno_handoff","submit_breakdown","refresh_knowledge"))
 
 def _check_safe_relpath(name,allowed_suffixes):

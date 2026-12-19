@@ -191,6 +191,20 @@ def _performed_lines(lyrics):
     return out
 
 
+def _extract_verified_reference_receipt(reference_receipt):
+    if not isinstance(reference_receipt, dict):
+        return None
+    if reference_receipt.get("structural_profile") or reference_receipt.get("receipt_sha256"):
+        return reference_receipt
+    nested = reference_receipt.get("reference_receipt")
+    if isinstance(nested, dict) and (nested.get("structural_profile") or nested.get("receipt_sha256")):
+        return nested
+    feats = reference_receipt.get("features")
+    if isinstance(feats, dict) and isinstance(feats.get("structural_profile"), dict):
+        return {"structural_profile": feats["structural_profile"], "receipt_sha256": None}
+    return None
+
+
 def build_drafting_method_plan(
     brief,
     *,
@@ -243,15 +257,14 @@ def build_drafting_method_plan(
         active_ids.append("method-11-targeted-revision-line-preservation")
 
     # Reference-first accountability gate (Audit A4)
+    verified_ref = _extract_verified_reference_receipt(reference_receipt)
     if not ref_directed:
         ref_gate = {"status": "not_reference_directed", "compliant": True}
-    elif isinstance(reference_receipt, dict) and (
-        reference_receipt.get("structural_profile") or reference_receipt.get("receipt_sha256")
-    ):
+    elif verified_ref is not None:
         ref_gate = {
             "status": "verified_reference_receipt_present",
             "compliant": True,
-            "receipt_sha256": reference_receipt.get("receipt_sha256"),
+            "receipt_sha256": verified_ref.get("receipt_sha256"),
         }
     elif isinstance(reference_skip_reason, str) and len(reference_skip_reason.strip()) >= 8:
         ref_gate = {
@@ -757,7 +770,7 @@ def evaluate_candidate_method_application(
             {"leaked_terms": leaked_forbidden, "imitation_phrase_leak": imitation_leak},
         )
     elif ref_directed and not (
-        (isinstance(reference_receipt, dict) and (reference_receipt.get("structural_profile") or reference_receipt.get("receipt_sha256")))
+        _extract_verified_reference_receipt(reference_receipt) is not None
         or (isinstance(reference_skip_reason, str) and len(reference_skip_reason.strip()) >= 8)
     ):
         _record_method(

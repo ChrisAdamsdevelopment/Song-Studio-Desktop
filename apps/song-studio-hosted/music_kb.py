@@ -64,6 +64,8 @@ class Store:
         groups={}
         for kind,folder in KINDS.items():
             for p in sorted((self.root/folder).glob("*/*.json")):
+                if kind=="experiment" and not any(re.fullmatch(r"\d{8}",f.stem) for f in p.parent.glob("*.json")):
+                    continue
                 r=read(p)
                 if r.get("id")!=p.parent.name or r.get("type")!=kind or p.stem!=f'{r.get("revision",0):08d}':
                     fail("Invalid revision path: "+str(p))

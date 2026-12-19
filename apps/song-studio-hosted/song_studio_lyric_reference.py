@@ -184,9 +184,13 @@ def analyze(record_id, expected_artist, expected_title):
     if any(_text(data.get(k)).strip().casefold() != v.strip().casefold()
            for k, v in (("artistName", expected_artist), ("trackName", expected_title))):
         return {"status": "identity_mismatch", "provider": "lrclib"}
-    return {"status": "ok", "provider": "lrclib", "reference": _lrclib_metadata(data),
+    ref_meta = _lrclib_metadata(data)
+    feats = _aggregate(data)
+    receipt = build_reference_receipt({"reference": ref_meta, "features": feats})
+    return {"status": "ok", "provider": "lrclib", "reference": ref_meta,
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
-            "features": _aggregate(data),
+            "features": feats,
+            "reference_receipt": receipt,
             "limitations": ["Crowdsourced transcription may be incomplete or mismatched.",
                             "Text and LRC onsets do not establish sung meter, syllables, rhyme sounds, vocal technique or section labels.",
                             "Use aggregate patterns as inspiration for original writing; do not copy lyrics.",
