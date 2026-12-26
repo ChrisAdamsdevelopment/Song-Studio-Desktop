@@ -72,11 +72,14 @@ STAGE_MAP={"intent":{"develop"},"concept":{"develop"},"identity":{"develop","sty
            "pre_draft":{"compose","style","package"},"critique":{"critique"},"revise":{"revise"},
            "package":{"package"},"feedback":{"feedback"},"resume":{"develop","compose","style","package","revise"}}
 def classify(intent):
+    from song_studio_genre_conditioning import parse_genre_polarity
     q=unicodedata.normalize("NFKC",intent).casefold().replace("–","-").replace("—","-")
     def has(pattern):return bool(re.search(pattern,q))
     instrumental=has(r"\b(?:instrumental(?: only)?|no (?:sung )?(?:lyrics|vocals|singing)|without vocals|wordless)\b") and not has(r"\b(?:no|not|avoid) (?:an? )?instrumental\b")
-    # Explicitly negated requests do not activate a specialized method.
-    positive=re.sub(r"\b(?:no|not|without|avoid)\s+(?:a\s+)?(?:satire|satirical|duets?|metaphors?|vocal chops?|vocal stabs?|rap|vocals?|singing)\b","",q)
+    # Explicitly negated clauses/genres/comparisons do not activate positive routing.
+    polarity=parse_genre_polarity(q)
+    positive=polarity["positive_text"].casefold()
+    positive=re.sub(r"\b(?:no|not|without|avoid|exclude|omit|never)\s+(?:an?\s+|any\s+)?(?:satire|satirical|duets?|metaphors?|vocal chops?|vocal stabs?|rap|vocals?|singing)\b","",positive)
     def hit(pattern):return bool(re.search(pattern,positive))
     genres=set()
     for name,pattern in {
@@ -99,18 +102,19 @@ def classify(intent):
        "revision":r"\b(?:revise|revision|compress|compression|protected|shorten|tighten|rewrite|editing)\b",
        "cues":r"\b(?:breakdown|drop|build[ -]?up|transition|section|ending|silence|cue)\b",
        "phonetics":r"\b(?:stutter|vocal chops?|vocal stabs?|slic(?:e|es|ing)|retrigger\w*|gated vocals?|vintage sample|phonetic|pronunciation|elongation)\b",
-       "vocal-chops":r"\b(?:vocal chops?|vocal stabs?|chopped vocals?|sliced vocals?|gated vocals?|rhythmic vocal sampl\w*)\b",
+       "vocal-chops":r"\b(?:vocal chops?|vocal stabs?|chopped vocals?|chopped(?: rhythmic)? vocal|sliced vocals?|gated vocals?|rhythmic vocal sampl\w*)\b",
        "regional":r"\b(?:atlanta|georgia drawl|southern drawl|southern pocket|regional)\b",
-       "fusion":r"\b(?:hybrid|fusion|blend|prompt autopsy|generation repair)\b",
+       "fusion":r"\b(?:hybrid|fusion|blend|blending|prompt autopsy|generation repair)\b",
        "reference":r"\b(?:reference audio|audio seed|midi|uploaded audio|voice memo|recorded melody|acapella)\b",
        "lineage":r"\b(?:remaster|cover|stem recovery|replace section|existing take)\b",
-       "pulse":r"\b(?:bpm|half[ -]?time|syncopation|meter|swing|groove|tempo|humaniz\w*|microtiming|microrhythm|live drums?|machine[ -]tight|quantized|industrial percussion|random jitter)\b",
+       "pulse":r"\b(?:bpm|half[ -]?time|syncopation|meter|swing|swung|groove|tempo|pocket|humaniz\w*|microtiming|microrhythm|live drums?|machine[ -]tight|quantized|industrial percussion|random jitter)\b",
        "influence":r"\b(?:inspired by|influences?|in the style of|reference[ -]informed|reference (?:artist|song|track|lyrics?)|stylistic dna)\b"}.items():
         if hit(pattern):tasks.add(task)
     # Cross-genre uncommon vocal-chop requests (e.g., vocal stabs in thrash metal) activate fusion bridging.
     if "vocal-chops" in tasks and genres and not (genres & {"edm"}):
         tasks.add("fusion");tasks.add("cues")
-    if len(genres)>=2 and not (genres <= {"rap","edm"}) and not (genres <= {"country","latin"}):
+    # Intentional multi-genre requests activate fusion, excluding minor vocal-color modifiers alone
+    if len(genres)>=2 and not (genres <= {"rap","edm"}) and not (genres <= {"country","latin"}) and not (genres <= {"edm","rnb"}):
         tasks.add("fusion")
     # Explicit vocal-less intent wins over ambiguous terms in a brief.
     if instrumental:tasks.discard("duet");tasks.discard("phonetics");tasks.discard("vocal-chops");tasks.discard("regional")
@@ -191,8 +195,26 @@ def retrieve(store,intent,stage,*,context_budget_chars=None):
         ranked.append((priority,rid,r,c,reason))
     ranked.sort(key=lambda x:(-x[0],x[1]))
     packet_cap=context_budget_chars if (type(context_budget_chars) is int and 1200<=context_budget_chars<=MAX_PACKET_CHARS) else MAX_PACKET_CHARS
+    # Preserve applicable foundational production/vocal/genre methods before filling remaining
+    # slots with optional specialized cards, so high-priority optional triggers never displace core craft.
+    foundational_items=[]
+    seen_rids=set()
+    def _reserve_first(pred):
+        for item in ranked:
+            if item[1] in seen_rids:continue
+            if pred(item):
+                foundational_items.append(item);seen_rids.add(item[1]);return True
+        return False
+    if stage in ("intent","concept","identity","pre_draft","revise","package","critique","resume"):
+        _reserve_first(lambda x:"descriptor-engineering" in x[3]["task_modes"])
+        _reserve_first(lambda x:"field-allocation" in x[3]["task_modes"])
+    if not instrumental and "duet" not in tasks and stage in ("style","pre_draft","package","compose","resume"):
+        _reserve_first(lambda x:"vocal-persona" in x[3]["task_modes"])
+    for g in sorted(genres):
+        _reserve_first(lambda x,gg=g:("genre-blueprint" in x[3]["task_modes"] and gg in x[3]["genres"] and x[3].get("pack_id")=="pack-4-genre-blueprints"))
+    ordered_candidates=foundational_items+[item for item in ranked if item[1] not in seen_rids]
     chosen=[];size=0
-    for priority,rid,r,c,reason in ranked:
+    for priority,rid,r,c,reason in ordered_candidates:
         if len(chosen)>=MAX_CARDS:break
         guidance_text=r["content"]
         if context_budget_chars is not None and len(guidance_text)>packet_cap//3:
@@ -215,6 +237,8 @@ def retrieve(store,intent,stage,*,context_budget_chars=None):
                     "lexicon_entries":intel.get("lexicon_entries",[]),
                     "conditioning_mode":intel["conditioning"]["mode"],
                     "conditioning_conflicts":intel["conditioning"]["conflicts"],
+                    "excluded_genres":intel["conditioning"].get("excluded_genres",[]),
+                    "production_decision_path":intel.get("production_decision_path"),
                     "evidence_disclosures":intel["evidence_disclosures"],
                     "retrieval_receipt":intel["retrieval_receipt"],
                 }

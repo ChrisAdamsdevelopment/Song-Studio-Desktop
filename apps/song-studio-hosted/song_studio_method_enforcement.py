@@ -12,8 +12,16 @@ import hashlib
 import json
 import re
 
-from song_studio_genre_conditioning import analyze_genre_conditioning, detect_effects, detect_genres
+from song_studio_genre_conditioning import (
+    analyze_genre_conditioning,
+    assess_technique_applicability,
+    detect_effects,
+    detect_genres,
+    parse_genre_polarity,
+    strip_negated_clauses,
+)
 from song_studio_lexicon import check_lyric_language_authenticity
+from song_studio_production_path import evaluate_production_decision_coverage
 from song_studio_reference_features import BRACKET_HEADER_RE, WORD_RE, extract_structural_reference_profile
 from song_studio_technique_registry import default_technique_registry
 
@@ -307,10 +315,134 @@ def build_drafting_method_plan(
     return plan
 
 
-def _corroborate_technique_in_candidate(tid, *, profile, conditioning, lang_check, lyrics, style, exclude):
-    """Deterministically test whether textual/structural markers corroborate a technique in candidate fields."""
+_QUOTED_PHRASE_RE = re.compile(r"['\"“”‘’]([^'\"“”‘’\r\n]{4,80})['\"“”‘’]")
+_BPM_RE = re.compile(r"\b(\d{2,3})\s*bpm\b", re.IGNORECASE)
+
+
+def _norm_phrase(text):
+    return " ".join(re.findall(r"[a-z0-9áéíóúüñ]+", (text or "").casefold()))
+
+
+def check_plan_and_revision_alignment(
+    active_plan,
+    candidate_fields,
+    *,
+    parent_lyrics=None,
+    arrangement_note=None,
+):
+    """Detect stale creative plans whose quoted lyric/hook phrases or BPM drifted after revision."""
+    if not isinstance(active_plan, dict):
+        return {
+            "status": "not_applicable",
+            "aligned": True,
+            "stale_plan_phrases": [],
+            "bpm_mismatches": [],
+            "message": "No active plan payload provided for alignment check.",
+        }
+
+    lyrics = str((candidate_fields or {}).get("lyrics") or "")
+    title = str((candidate_fields or {}).get("title") or "")
+    style = str((candidate_fields or {}).get("style") or "")
+    combined_cand = _norm_phrase(f"{title}\n{lyrics}")
+    parent_norm = _norm_phrase(parent_lyrics or "")
+
+    plan_texts = []
+    for k in ("hook_strategy", "rhyme_strategy", "performance", "contrast"):
+        if isinstance(active_plan.get(k), str):
+            plan_texts.append(active_plan[k])
+    for sec in active_plan.get("sections") or ():
+        if isinstance(sec, dict):
+            for sk in ("purpose", "delivery"):
+                if isinstance(sec.get(sk), str):
+                    plan_texts.append(sec[sk])
+    for br in active_plan.get("branches") or ():
+        if isinstance(br, dict) and isinstance(br.get("direction"), str):
+            plan_texts.append(br["direction"])
+
+    quoted = []
+    seen_q = set()
+    for block in plan_texts:
+        for m in _QUOTED_PHRASE_RE.finditer(block):
+            raw = m.group(1).strip()
+            norm = _norm_phrase(raw)
+            toks = norm.split()
+            # Track multi-word lyric/hook/chop phrases (2..10 words)
+            if 2 <= len(toks) <= 10 and norm not in seen_q:
+                seen_q.add(norm)
+                quoted.append((raw, norm))
+
+    stale_phrases = []
+    if lyrics.strip():
+        for raw, norm in quoted:
+            if norm not in combined_cand:
+                # Phrase absent from revised candidate lyrics/title: flag as stale if it appeared
+                # in parent_lyrics OR if it was explicitly cited in hook_strategy / section delivery / branches.
+                in_parent = bool(parent_norm and norm in parent_norm)
+                in_hook_or_delivery = any(
+                    norm in _norm_phrase(t)
+                    for t in (
+                        [active_plan.get("hook_strategy", ""), active_plan.get("performance", "")]
+                        + [s.get("delivery", "") for s in (active_plan.get("sections") or ()) if isinstance(s, dict)]
+                    )
+                )
+                if in_parent or in_hook_or_delivery:
+                    stale_phrases.append(raw)
+
+    bpm_mismatches = []
+    if isinstance(arrangement_note, str) and arrangement_note.strip():
+        arr_bpms = {int(x) for x in _BPM_RE.findall(arrangement_note)}
+        sty_bpms = {int(x) for x in _BPM_RE.findall(style)}
+        if arr_bpms and sty_bpms and not (arr_bpms & sty_bpms):
+            bpm_mismatches.append(f"arrangement_note={sorted(arr_bpms)} vs style={sorted(sty_bpms)}")
+
+    aligned = not stale_phrases and not bpm_mismatches
+    if aligned:
+        return {
+            "status": "aligned",
+            "aligned": True,
+            "stale_plan_phrases": [],
+            "bpm_mismatches": [],
+            "message": "Active creative plan, arrangement note, and candidate lyrics/style are aligned.",
+        }
+
+    reasons = []
+    if stale_phrases:
+        reasons.append(
+            "Active plan still references removed/changed lyric phrase(s): "
+            + ", ".join(repr(p) for p in stale_phrases)
+        )
+    if bpm_mismatches:
+        reasons.append("Arrangement BPM diverges from Style BPM: " + "; ".join(bpm_mismatches))
+    return {
+        "status": "stale_plan_detected",
+        "aligned": False,
+        "stale_plan_phrases": stale_phrases,
+        "bpm_mismatches": bpm_mismatches,
+        "message": "; ".join(reasons) + ". Update the song plan before final review/packaging.",
+    }
+
+
+def _corroborate_technique_in_candidate(
+    tid,
+    *,
+    profile,
+    conditioning,
+    lang_check,
+    lyrics,
+    style,
+    exclude,
+    ref_directed=False,
+    positive_genres=(),
+):
+    """Deterministically test whether technique-specific textual/structural markers corroborate
+    an ALREADY-APPLICABLE technique in candidate fields.
+
+    Returns (corroborated: bool, evidence_reason: str). Fails closed on unmapped techniques
+    rather than certifying generic non-empty text.
+    """
     low_lyr = (lyrics or "").casefold()
     low_sty = (style or "").casefold()
+    low_both = f"{low_sty}\n{low_lyr}"
     aff = profile["vocal_arrangement_and_affordances"]
     rhy = profile["rhyme_architecture"]
     pros = profile["prosody_syllables_and_stress"]
@@ -319,66 +451,184 @@ def _corroborate_technique_in_candidate(tid, *, profile, conditioning, lang_chec
     lex = profile["lexical_composition"]
 
     if tid == "tech-rhetoric-mirrored-hypocrisy-satire":
-        return (
+        ok = (
             not DIDACTIC_HYPOCRISY_RE.search(lyrics or "")
             and reg["behavioral_implication_vs_didactic_score"] >= 0.48
             and profile["section_structure"]["section_count"] > 0
         )
+        return ok, "behavioral_subtext_without_didactic_label" if ok else "missing_behavioral_satire_markers"
     if tid in ("tech-rhetoric-punchline-polysemy-callback", "tech-prosody-rap-cadence-alternation"):
         comp = profile["punchline_and_payoff_architecture"]["stanza_final_compression_ratio"]
-        return bool(
+        ok = bool(
             rhy["internal_rhyme_line_share"] > 0
             or reg["contrast_turn_rate"] > 0
             or (comp is not None and comp <= 0.92)
             or pros["syllables_per_line_stdev"] >= 1.2
         )
+        return ok, "punchline_or_cadence_variation_detected" if ok else "flat_cadence_no_turn_markers"
     if tid == "tech-narrative-hook-anchored-montage":
-        return profile["section_structure"]["section_count"] >= 2 and not LINEAR_CHRONOLOGY_MARKERS_RE.search(lyrics or "")
+        ok = profile["section_structure"]["section_count"] >= 2 and not LINEAR_CHRONOLOGY_MARKERS_RE.search(lyrics or "")
+        return ok, "multi_section_non_chronological_montage" if ok else "missing_montage_sections_or_linear_chronology"
+    if tid == "tech-narrative-scene-chorus-pivot":
+        ok = profile["section_structure"]["section_count"] >= 2 and bool(re.search(r"\[(?:verse|chorus)\b", low_lyr))
+        return ok, "verse_chorus_narrative_sections_present" if ok else "missing_verse_chorus_structure"
     if tid == "tech-lexicon-spanglish-code-switching":
-        return bool(lex["bilingual_code_switch_line_share"] > 0 or lex.get("bilingual_song_detected") or pros["spanish_synalepha_merge_count"] > 0)
+        ok = bool(lex["bilingual_code_switch_line_share"] > 0 or lex.get("bilingual_song_detected") or pros["spanish_synalepha_merge_count"] > 0)
+        return ok, "bilingual_or_synalepha_markers_detected" if ok else "no_spanish_or_bilingual_markers"
+    if tid == "tech-lexicon-corrido-narrative-ballad":
+        ok = bool(re.search(r"\b(?:bajo\s+quinto|requinto|tololoche|corrido)\b", low_sty) or lex.get("bilingual_song_detected"))
+        return ok, "corrido_instrumentation_or_spanish_ballad_detected" if ok else "no_corrido_markers"
+    if tid == "tech-lexicon-genre-collocation-register":
+        ok = bool(lyrics.strip()) and lang_check["summary_status"] != "warnings_present" and not any(
+            c["code"] == "conversational_prose_vs_harsh_metal_affordance" for c in conditioning["conflicts"]
+        )
+        return ok, "register_clean_and_genre_aligned" if ok else "register_warnings_or_empty_lyrics"
+    if tid == "tech-lexicon-regional-southern-connected":
+        ok = bool(re.search(r"\b(?:atlanta|southern|georgia|drawl|pocket)\b", low_sty)) and lang_check["summary_status"] != "warnings_present"
+        return ok, "southern_regional_style_without_caricature" if ok else "no_southern_regional_direction"
     if tid == "tech-notation-parenthetical-secondary-passage":
-        return bool(
+        ok = bool(
             aff["parenthetical_response_line_share"] > 0
             and not any(c["code"] in ("parenthetical_stage_direction_leak", "exclude_blocks_parenthetical_secondary_vocal") for c in conditioning["conflicts"])
         )
+        return ok, "performed_parenthetical_passage_verified" if ok else "no_performed_parentheses_or_conflict"
     if tid == "tech-notation-inline-vs-standalone-parentheses":
-        return bool(
+        ok = bool(
             (aff["inline_parenthetical_line_share"] > 0 or aff["standalone_parenthetical_line_share"] > 0)
             and not any(c["code"] == "parenthetical_stage_direction_leak" for c in conditioning["conflicts"])
         )
+        return ok, "parenthetical_geometry_verified" if ok else "no_parentheses_or_stage_leak"
     if tid == "tech-notation-house-bracket-parentheses-split":
-        return bool(
+        ok = bool(
             profile["section_structure"]["explicit_section_count"] > 0
             and not any(c["code"] == "parenthetical_stage_direction_leak" for c in conditioning["conflicts"])
         )
+        return ok, "bracket_headers_clean_without_paren_stage_leaks" if ok else "missing_bracket_headers_or_paren_leak"
     if tid == "tech-notation-uppercase-escalation-elongation":
-        return 0.0 < aff["uppercase_emphasis_word_share"] <= 0.45
+        ok = 0.0 < aff["uppercase_emphasis_word_share"] <= 0.45
+        return ok, "bounded_uppercase_emphasis_detected" if ok else "absent_or_excessive_uppercase"
     if tid == "tech-vocal-performance-lexical-affordance":
-        return not syn["degenerate_single_token_warning"] and not any(
+        ok = bool(lyrics.strip()) and not syn["degenerate_single_token_warning"] and not any(
             c["code"] == "conversational_prose_vs_harsh_metal_affordance" for c in conditioning["conflicts"]
         )
+        return ok, "lyric_syntax_compatible_with_delivery" if ok else "affordance_conflict_or_empty_lyrics"
     if tid == "tech-prosody-anti-monotony-phrase-contour":
-        return not syn["degenerate_single_token_warning"] and syn["words_per_line_median"] > 1.5
-    if tid in ("tech-chops-rhythmic-vocal-stabs-slicing", "tech-chops-hybrid-genre-sampler-bridge"):
-        return bool(
-            ("chop" in low_sty or "stab" in low_sty or "sliced" in low_sty or "chop" in low_lyr or "stab" in low_lyr)
+        ok = bool(lyrics.strip()) and not syn["degenerate_single_token_warning"] and syn["words_per_line_median"] > 1.5
+        return ok, "non_degenerate_phrase_contour" if ok else "degenerate_repetition_or_empty_lyrics"
+    if tid == "tech-prosody-vowel-consonant-matching":
+        ok = bool(lyrics.strip()) and not any(c["code"] == "pinched_consonant_closures_on_sustained_vocals" for c in conditioning["conflicts"])
+        return ok, "vowel_coda_profile_consistent" if ok else "pinched_coda_conflict_or_empty_lyrics"
+    if tid == "tech-prosody-melodic-math-stress-groups":
+        ok = profile["section_structure"]["section_count"] > 0 and pros["content_word_metrical_stresses_per_line_mean"] > 0
+        return ok, "content_word_metrical_stress_measured" if ok else "no_performed_lyric_sections"
+    if tid == "tech-chops-rhythmic-vocal-stabs-slicing":
+        ok = bool(
+            re.search(r"\b(?:vocal\s+(?:chop|stab|slice|gate|pickup)s?|chopped\s+(?:rhythmic\s+)?vocal|sliced\s+vocal)\b", low_both)
             and not any(c["code"] == "exclude_blocks_requested_vocal_stabs" for c in conditioning["conflicts"])
         )
-    if tid in ("tech-prod-short-form-30s-bar-budget", "tech-prod-positive-breakdown-chug-role", "tech-prod-metal-motif-interlock-and-intervals"):
-        return bool(
-            re.search(r"\b(?:palm[- ]muted|chug|motif|double[- ]kick|half[- ]time|subdivision)\b", f"{low_sty} {low_lyr}")
-            and not INTERVAL_HARMONIC_CONFUSION_RE.search(f"{style} {lyrics}")
+        return ok, "vocal_chop_or_stab_cues_with_safe_exclude" if ok else "no_vocal_chop_cues_or_exclude_conflict"
+    if tid == "tech-chops-hybrid-genre-sampler-bridge":
+        ok = bool(
+            re.search(r"\b(?:sampler|gated\s+(?:break|transition|vacuum)|hard[- ]mute)\b", low_both)
+            and re.search(r"\b(?:vocal\s+(?:chop|stab)s?|chopped\s+vocal)\b", low_both)
+            and not any(c["code"] == "exclude_blocks_requested_vocal_stabs" for c in conditioning["conflicts"])
         )
+        return ok, "hybrid_sampler_bridge_cues_detected" if ok else "missing_hybrid_sampler_bridge_cues"
+    if tid == "tech-chops-orthographic-stutter-fragmentation":
+        ok = bool(re.search(r"\b([a-z]{1,4})-\1", low_lyr))
+        return ok, "orthographic_stutter_pattern_present" if ok else "no_orthographic_stutter_found"
+    if tid == "tech-chops-paired-vintage-sample-framing":
+        ok = low_lyr.count("[vintage sample]") >= 2
+        return ok, "paired_vintage_sample_tags_present" if ok else "missing_paired_vintage_sample_tags"
+    if tid == "tech-prod-short-form-30s-bar-budget":
+        n_perf = len(_performed_lines(lyrics))
+        ok = n_perf == 0 and profile["section_structure"]["explicit_section_count"] >= 2 and bool(
+            re.search(r"\b(?:\d{2,3}\s*bpm|\d+\s*bars?|half[- ]time|hard\s+stop)\b", low_both)
+        )
+        return ok, "cue_only_instrumental_bar_budget_detected" if ok else "not_cue_only_instrumental_bar_budget"
+    if tid == "tech-prod-positive-breakdown-chug-role":
+        has_metal_chug = bool(re.search(r"\b(?:palm[- ]muted|chugs?|low[- ]tuned\s+(?:rhythm\s+)?guitar|rhythm\s+guitar)\b", low_both))
+        broad_solo_err = any(c["code"] == "broad_solo_exclusion_risks_breakdown_suppression" for c in conditioning["conflicts"])
+        ok = has_metal_chug and not broad_solo_err
+        return ok, "positive_metal_guitar_chug_role_detected" if ok else "no_metal_guitar_chug_instrumentation"
+    if tid == "tech-prod-metal-motif-interlock-and-intervals":
+        has_guitar_or_chug = bool(re.search(r"\b(?:palm[- ]muted|chugs?|guitar|drop[- ]tuned|riff)\b", low_both))
+        has_interlock_or_interval = bool(
+            re.search(r"\b(?:kick[- ]to[- ]chug|interlock|palm[- ]muted|chugs?|tritone|minor[- ]second|minor[- ]ninth|dissonant\s+(?:riff|motif|interval)|double[- ]kick)\b", low_both)
+        )
+        ok = has_guitar_or_chug and has_interlock_or_interval and not INTERVAL_HARMONIC_CONFUSION_RE.search(f"{style} {lyrics}")
+        return ok, "metal_guitar_interlock_and_interval_cues_detected" if ok else "no_metal_guitar_interlock_instrumentation"
+    if tid == "tech-prod-low-end-sub-midrange-ownership":
+        has_low_owner = bool(re.search(r"\b(?:mono\s+sub|clean\s+sub|sub[- ]?bass|clean[- ]fundamental|808|low[- ]end)\b", low_sty))
+        has_separation = bool(
+            re.search(r"\b(?:duck\w*|separat\w*|below|beneath|under|midrange|carv\w*|pocket|ownership|controlled\s+low|cutoff|high[- ]pass\w*|centered\s+mono\s+sub)\b", low_sty)
+        )
+        ok = has_low_owner and has_separation
+        return ok, "explicit_sub_vs_midrange_ownership_detected" if ok else "missing_explicit_low_end_frequency_ownership"
+    if tid == "tech-prod-bass-synth-envelope-interaction":
+        has_bass = bool(re.search(r"\b(?:sub[- ]?bass|mono\s+sub|plucked\s+bass|reese|808|mid[- ]?bass|bass\s+(?:pluck|stab|reply|replies))\b", low_sty))
+        has_interaction = bool(
+            re.search(r"\b(?:duck\w*|reply|replies|answer\w*|withheld|filter\s+(?:sweep|open\w*|envelope|shut)|wavetable|fm\s+(?:growl|reply)|synth\s+(?:lead\s+motif|stab|reply|call))\b", low_sty)
+        )
+        ok = has_bass and has_interaction
+        return ok, "bass_synth_envelope_interaction_detected" if ok else "missing_audible_bass_synth_interaction"
+    if tid == "tech-prod-tension-subtraction-release-arc":
+        has_tension = bool(
+            re.search(r"\b(?:subtract\w*|filter(?:ed)?\s+(?:intro|breakdown|sweep|kick)|pre[- ]drop\s+(?:silence|vacuum|lift)|withheld\s+(?:synth|lead|drop)?\s*motif|silence\s+(?:gap|vacuum))\b", low_both)
+        )
+        has_release = bool(re.search(r"\b(?:drop\s+release|full\s+(?:sub[- ]?bass|groove|band)|slam\s+in|enters|impact|second\s+drop)\b", low_both))
+        ok = has_tension and has_release
+        return ok, "subtraction_and_release_contrast_detected" if ok else "missing_concrete_tension_release_mechanics"
+    if tid == "tech-prod-immediate-onset-targeted-exclude":
+        ok = bool(re.search(r"\b(?:immediate|bar[- ]?1|instant\s+riff|upfront\s+vocal)\b", low_both)) and not any(
+            c["code"] == "exclude_blocks_parenthetical_secondary_vocal" for c in conditioning["conflicts"]
+        )
+        return ok, "immediate_onset_cue_detected" if ok else "no_immediate_onset_direction"
     if tid == "tech-vocal-expressive-inflection-and-layering":
-        return bool(style.strip()) and not EXPLOSIVE_TIMBRE_CONFUSION_RE.search(f"{style} {lyrics}")
-    if tid in ("tech-groove-structured-humanization", "tech-groove-machine-tight-quantization"):
-        return bool(re.search(r"\b(?:pocket|ghost|laid[- ]back|quantized|grid|noise[- ]gated|tight|groove)\b", low_sty))
+        vocal_axes = [
+            bool(re.search(r"\b(?:alto|contralto|baritone|tenor|soprano|chest[- ]weight\w*|head\s+voice|falsetto)\b", low_both)),
+            bool(re.search(r"\b(?:breathy|airy|raspy|gritty|guttural|fry\s+scream|false[- ]cord|close[- ]mic|dry\s+(?:single|low|close))\b", low_both)),
+            bool(re.search(r"\b(?:pitch\s+(?:scoop|bend|slide)|vibrato|laid[- ]back|behind\s+the\s+beat|phrase[- ]final|breath\s+timing|onset|swell|double[- ]track\w*)\b", low_both)),
+        ]
+        ok = sum(vocal_axes) >= 2 and not EXPLOSIVE_TIMBRE_CONFUSION_RE.search(f"{style} {lyrics}")
+        return ok, "concrete_vocal_casting_and_inflection_detected" if ok else "generic_or_absent_vocal_performance_cues"
+    if tid == "tech-vocal-metal-clean-harsh-exchange":
+        has_clean = bool(re.search(r"\b(?:clean\s+(?:vocal|singing|chorus|melodic)|melodic\s+clean)\b", low_both))
+        has_harsh = bool(re.search(r"\b(?:harsh|guttural|scream\w*|growl\w*|fry|false[- ]cord)\b", low_both))
+        ok = has_clean and has_harsh and not any(
+            c["code"] == "exclude_mutes_clean_partner_in_clean_harsh_contrast" for c in conditioning["conflicts"]
+        )
+        return ok, "clean_and_harsh_exchange_cues_detected" if ok else "missing_clean_harsh_contrast_pair"
+    if tid == "tech-vocal-four-axis-duet-contrast":
+        ok = bool(re.search(r"\b(?:duet|voice\s+[ab]|two\s+(?:singers|vocalists)|second(?:ary)?\s+(?:singer|vocalist|voice)|male\s*/\s*female)\b", low_both))
+        return ok, "multi_voice_duet_cues_detected" if ok else "no_duet_contrast_cues"
+    if tid == "tech-vocal-atlanta-pocket-and-melodic-flow":
+        ok = bool(re.search(r"\b(?:atlanta|southern\s+(?:pocket|drawl)|melodic\s+trap|georgia\s+drawl)\b", low_sty))
+        return ok, "atlanta_pocket_style_detected" if ok else "no_atlanta_pocket_cues"
+    if tid == "tech-vocal-uk-drill-clipped-displacement":
+        ok = bool(re.search(r"\b(?:uk\s+drill|sliding\s+808|clipped\s+cadence|syncopated\s+drill)\b", low_sty))
+        return ok, "uk_drill_cues_detected" if ok else "no_uk_drill_cues"
+    if tid == "tech-groove-structured-humanization":
+        ok = bool(
+            re.search(r"\b(?:laid[- ]back|behind\s+the\s+beat|swung|swing|ghost\s+(?:note|hit|snare)s?|humaniz\w*|live\s+(?:ensemble|drum\s+pocket)|microtiming|phrase[- ]shaped)\b", low_sty)
+        )
+        return ok, "structured_humanization_pocket_cues_detected" if ok else "no_structured_humanization_cues"
+    if tid == "tech-groove-machine-tight-quantization":
+        ok = bool(
+            re.search(r"\b(?:quantized|machine[- ]tight|razor[- ]tight|sequenced|drum\s+machine\s+grid|noise[- ]gated\s+(?:kick|snare|transient|guitar)|step[- ]accent)\b", low_sty)
+        )
+        return ok, "machine_tight_quantization_cues_detected" if ok else "no_quantized_precision_cues"
+    if tid == "tech-groove-halftime-locked-clock":
+        ok = bool(re.search(r"\bhalf[- ]?time\b", low_both)) and bool(
+            re.search(r"\b(?:\d{2,3}\s*bpm|beat[- ]?3|beat\s+three|locked\s+clock|snare|subdivision)\b", low_both)
+        )
+        return ok, "locked_clock_halftime_cues_detected" if ok else "missing_halftime_clock_disambiguation"
     if tid == "tech-notation-reference-structural-translation":
-        return not STYLE_IMITATION_LEAK_RE.search(f"{style} {lyrics}")
-    if tid == "tech-prosody-melodic-math-stress-groups":
-        return profile["section_structure"]["section_count"] > 0 and pros["content_word_metrical_stresses_per_line_mean"] > 0
-    # Generic fallback: corroborated only if no conditioning/language errors contradict it and relevant field is non-empty
-    return bool((lyrics or "").strip() or (style or "").strip()) and lang_check["summary_status"] != "warnings_present"
+        ok = bool(ref_directed) and not STYLE_IMITATION_LEAK_RE.search(f"{style} {lyrics}")
+        return ok, "reference_directed_without_imitation_leak" if ok else "not_reference_directed_or_imitation_leak"
+
+    # Fail closed: unmapped techniques are NEVER auto-certified merely because text is non-empty.
+    return False, "no_deterministic_corroboration_rule"
 
 
 def evaluate_candidate_method_application(
@@ -399,6 +649,9 @@ def evaluate_candidate_method_application(
     forbidden_terms=(),
     model_critique_reviews=None,
     listening_evidence=None,
+    active_plan=None,
+    parent_lyrics=None,
+    arrangement_note=None,
 ):
     """Audit a song candidate against all 11 founder methods and verify retrieved vs applied techniques."""
     if isinstance(manifest_or_brief, dict):
@@ -832,15 +1085,96 @@ def evaluate_candidate_method_application(
                 {"retained_exact_line_share": retention_share, "syllables_per_line_delta": syl_delta},
             )
 
-    # --- Retrieved vs Applied Technique Audit ---
+    # --- Plan & Revision Alignment Check ---
+    plan_alignment = check_plan_and_revision_alignment(
+        active_plan,
+        cfields,
+        parent_lyrics=parent_lyrics,
+        arrangement_note=arrangement_note,
+    )
+    if not plan_alignment["aligned"]:
+        deterministic_findings.append({
+            "method_id": "plan-revision-alignment",
+            "severity": "warning",
+            "message": plan_alignment["message"],
+        })
+
+    # --- Production Decision Sufficiency Check ---
+    brief_low = brief_text.casefold()
+    is_instrumental_run = (
+        effective_mode == "instrumental"
+        or (
+            bool(re.search(r"\b(?:instrumental(?: only)?|no (?:sung )?(?:lyrics|vocals|singing)|without vocals|wordless)\b", brief_low))
+            and not bool(re.search(r"\b(?:no|not|avoid)\s+(?:an?\s+)?instrumental\b", brief_low))
+        )
+    )
+    production_decision_check = evaluate_production_decision_coverage(
+        style,
+        lyrics,
+        exclude,
+        mode=effective_mode,
+        instrumental=is_instrumental_run,
+        active_plan=active_plan,
+    )
+    if production_decision_check["status"] == "under_specified":
+        deterministic_findings.append({
+            "method_id": "production-decision-sufficiency",
+            "severity": "advisory",
+            "message": production_decision_check["advisory"],
+        })
+
+    # --- Retrieved vs Applicable vs Declared vs Corroborated vs Experimentally Validated Audit ---
+    reg_by_id = {t["id"]: t for t in default_technique_registry()["techniques"]}
+    polarity = parse_genre_polarity(f"{brief_text} {target_genre or ''} {style}")
+    pos_genres = list(dict.fromkeys(list(genres) + polarity["positive_genres"]))
+    excl_genres = list(conditioning.get("excluded_genres") or ())
+    hybrid_bridge_ids = (
+        set(conditioning["recommended_technique_ids"])
+        if conditioning["mode"] == "deliberate_hybrid_with_supporting_bridge"
+        else set()
+    )
+
     dedup_retrieved = list(dict.fromkeys(t for t in (retrieved_technique_ids or ()) if isinstance(t, str) and t))
     dedup_declared = list(dict.fromkeys(t for t in (declared_applied_techniques or ()) if isinstance(t, str) and t))
     candidate_pool = list(dict.fromkeys(dedup_retrieved + dedup_declared))
 
+    applicable_ids = []
+    inapplicable_ids = []
+    inapplicable_reasons = {}
     corroborated = []
     uncorroborated = []
+    experimentally_validated = []
+    corroboration_evidence = {}
+
     for tid in candidate_pool:
-        if _corroborate_technique_in_candidate(
+        tech_meta = reg_by_id.get(tid)
+        audio_proven = bool(tech_meta and tech_meta.get("audio_proven") is True)
+        if tech_meta is not None:
+            app_ok, app_reason = assess_technique_applicability(
+                tech_meta,
+                positive_genres=pos_genres,
+                excluded_genres=excl_genres,
+                instrumental=is_instrumental_run,
+                effects=conditioning["detected_effects"],
+                hybrid_bridge_ids=hybrid_bridge_ids,
+            )
+        else:
+            app_ok, app_reason = False, "unknown_technique_id"
+
+        if not app_ok:
+            inapplicable_ids.append(tid)
+            inapplicable_reasons[tid] = app_reason
+            uncorroborated.append(tid)
+            corroboration_evidence[tid] = {
+                "applicable": False,
+                "corroborated": False,
+                "evidence_reason": f"inapplicable:{app_reason}",
+                "audio_proven": audio_proven,
+            }
+            continue
+
+        applicable_ids.append(tid)
+        ok, reason = _corroborate_technique_in_candidate(
             tid,
             profile=profile,
             conditioning=conditioning,
@@ -848,8 +1182,19 @@ def evaluate_candidate_method_application(
             lyrics=lyrics,
             style=style,
             exclude=exclude,
-        ):
+            ref_directed=ref_directed,
+            positive_genres=pos_genres,
+        )
+        corroboration_evidence[tid] = {
+            "applicable": True,
+            "corroborated": bool(ok),
+            "evidence_reason": reason,
+            "audio_proven": audio_proven,
+        }
+        if ok:
             corroborated.append(tid)
+            if audio_proven:
+                experimentally_validated.append(tid)
         else:
             uncorroborated.append(tid)
 
@@ -863,9 +1208,9 @@ def evaluate_candidate_method_application(
         and listening_evidence.get("status") in ("creator_reported", "measured_audio_verified")
     )
 
-    violated_count = sum(1 for v in method_results.values() if v["status"] == "violated")
-    warning_count = sum(1 for v in method_results.values() if v["status"] == "warning")
-    advisory_count = sum(1 for v in method_results.values() if v["status"] == "advisory")
+    violated_count = sum(1 for f in deterministic_findings if f["severity"] == "error")
+    warning_count = sum(1 for f in deterministic_findings if f["severity"] == "warning")
+    advisory_count = sum(1 for f in deterministic_findings if f["severity"] == "advisory")
 
     receipt = {
         "schema": METHOD_ENFORCEMENT_SCHEMA,
@@ -876,12 +1221,20 @@ def evaluate_candidate_method_application(
             "advisories_present" if advisory_count > 0 else
             "clean"
         ),
+        "plan_alignment": plan_alignment,
+        "production_decision_check": production_decision_check,
         "retrieved_vs_applied_audit": {
             "retrieval_proves_application": False,
+            "textual_corroboration_proves_audio_effectiveness": False,
             "retrieved_technique_ids": dedup_retrieved,
+            "applicable_technique_ids": applicable_ids,
+            "inapplicable_technique_ids": inapplicable_ids,
+            "inapplicable_reasons": inapplicable_reasons,
             "declared_applied_technique_ids": dedup_declared,
             "deterministically_corroborated_technique_ids": corroborated,
             "retrieved_but_uncorroborated_in_text_ids": uncorroborated,
+            "experimentally_validated_technique_ids": experimentally_validated,
+            "corroboration_evidence": corroboration_evidence,
             "declared_overrides": [str(o) for o in (declared_overrides or ())],
         },
         "founder_method_results": method_results,

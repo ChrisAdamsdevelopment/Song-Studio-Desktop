@@ -38,7 +38,7 @@ GENRE_ALIASES = {
     "trap": ("trap", "atlanta trap", "southern trap", "melodic trap"),
     "uk-drill": ("uk drill", "drill"),
     "rap": ("rap", "hip-hop", "hip hop", "boom-bap", "boom bap", "battle rap", "battle-rap"),
-    "edm": ("edm", "electronic", "dubstep", "brostep", "future bass", "house", "french house", "techno", "psytrance", "synth"),
+    "edm": ("edm", "electronic", "dubstep", "brostep", "riddim", "tearout", "future bass", "house", "deep house", "tech house", "melodic house", "club house", "french house", "progressive house", "big room", "techno", "trance", "psytrance", "dnb", "drum and bass", "bass music", "synth"),
     "industrial": ("industrial", "ebm", "cyber metal", "aggrotech"),
     "country": ("country", "americana", "folk", "storytelling country"),
     "corridos": ("corrido", "corridos", "narcocorrido", "narcocorridos", "trap-corridos", "corridos tumbados"),
@@ -46,6 +46,254 @@ GENRE_ALIASES = {
     "opera": ("opera", "operatic", "classical soprano", "aria"),
     "pop": ("pop", "synth-pop", "indie pop"),
 }
+
+SUBGENRE_ALIASES = {
+    "deep-house": ("deep house", "deep/melodic house", "deep/melodic club house"),
+    "melodic-house": ("melodic house", "deep/melodic house", "deep/melodic club house"),
+    "tech-house": ("tech house", "tech-house"),
+    "club-house": ("club house", "club-house", "groove-first house", "contemporary house", "modern house"),
+    "french-house": ("french house", "french filter house"),
+    "progressive-house": ("progressive house",),
+    "big-room": ("big room", "big-room"),
+    "techno": ("techno", "90s techno", "nineties techno", "eurodance"),
+    "trance": ("trance", "psytrance"),
+    "dubstep": ("dubstep", "brostep", "riddim", "tearout"),
+    "bass-music": ("bass music", "dnb", "drum and bass", "neurofunk"),
+    "electronic-trap": ("electronic trap", "festival trap", "hybrid trap", "edm trap"),
+    "groove-metal": ("groove metal",),
+    "thrash": ("thrash", "speed metal"),
+    "deathcore": ("deathcore", "beatdown"),
+    "metalcore": ("metalcore",),
+    "djent": ("djent", "thall", "polyrhythmic metal"),
+}
+
+GENRE_FAMILIES = {
+    "metal": frozenset((
+        "metal", "thrash", "deathcore", "metalcore", "beatdown", "groove-metal",
+        "polyrhythmic-metal", "progressive-metal", "death-metal", "alternative-metal",
+        "djent", "thall", "nu-metal",
+    )),
+    "edm": frozenset((
+        "edm", "electronic", "dubstep", "brostep", "riddim", "tearout", "future-bass",
+        "house", "deep-house", "tech-house", "melodic-house", "club-house",
+        "french-house", "progressive-house", "big-room", "techno", "trance",
+        "psytrance", "dnb", "bass-music", "electronic-trap", "festival-trap", "hyperpop",
+    )),
+    "rap": frozenset((
+        "rap", "hip-hop", "boom-bap", "trap", "battle-rap", "uk-drill", "grime",
+        "electronic-trap", "festival-trap", "trap-corridos", "spanish-rap",
+    )),
+    "country": frozenset(("country", "americana", "folk")),
+    "latin": frozenset(("corridos", "trap-corridos", "latin", "spanish-rap", "flamenco")),
+    "rnb": frozenset(("rnb", "soul", "gospel", "funk")),
+    "industrial": frozenset(("industrial",)),
+    "opera": frozenset(("opera",)),
+    "pop": frozenset(("pop", "rock", "punk", "indie")),
+}
+
+BROAD_GENRE_MARKERS = frozenset((
+    "all-genres", "all-lyric-genres", "all-vocal-genres", "all-short-form-genres", "hybrid",
+))
+
+NEGATION_CLAUSE_TRIGGER_RE = re.compile(
+    r"(?<!\w)(?:strictly\s+)?(?:"
+    r"no|not|without|avoid(?:ing)?|exclude|excluding|omit(?:ting)?|never|"
+    r"rather\s+than|instead\s+of|unlike|less\s+like|not\s+like|free\s+of|"
+    r"zero|keep\s+out|stay\s+away\s+from|don['’]t\s+(?:want|use|make|sound\s+like)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+POSITIVE_CLAUSE_PIVOT_RE = re.compile(
+    r"\b(?:with|featuring|using|focused\s+on|centered\s+on|built\s+around|at\s+\d+|"
+    r"\d+\s*bpm|\d{1,3}[- ]?(?:second|sec|s)\b|short[- ]form|highlight|verse|chorus|"
+    r"drop|breakdown|intro|outro|tempo|style|lyrics|give\s+me|want|needs?|must\s+have|"
+    r"solo\s+\w+\s+vocal)\b",
+    re.IGNORECASE,
+)
+
+_OR_CONTINUATION_RE = re.compile(r"^\s*(?:or|nor)\b", re.IGNORECASE)
+_AND_NEG_CONTINUATION_RE = re.compile(r"^\s*and\s+(?:no|not|without|avoid|never|zero)\b", re.IGNORECASE)
+
+
+def _match_aliases_in_text(text, alias_map):
+    low = (text or "").casefold()
+    found = []
+    for canonical_key, phrases in alias_map.items():
+        for phrase in phrases:
+            if re.search(r"(?<![\w-])" + re.escape(phrase) + r"(?![\w])", low):
+                found.append(canonical_key)
+                break
+    return found
+
+
+def _split_polarity_clauses(text):
+    """Fast clause-polarity splitter without running full genre/subgenre alias tables."""
+    if not isinstance(text, str) or not text.strip():
+        return "", []
+    norm = text.replace("–", "-").replace("—", "-")
+    if not NEGATION_CLAUSE_TRIGGER_RE.search(norm):
+        return norm, []
+    positive_parts = []
+    excluded_spans = []
+
+    for sentence in re.split(r"[.;\n]+", norm):
+        if not sentence.strip():
+            continue
+        in_neg_list = False
+        for raw_seg in sentence.split(","):
+            seg = raw_seg.strip()
+            if not seg:
+                continue
+            m = NEGATION_CLAUSE_TRIGGER_RE.search(seg)
+            if m:
+                before = seg[:m.start()].strip()
+                after = seg[m.start():].strip()
+                if before:
+                    positive_parts.append(before)
+                if after:
+                    excluded_spans.append(after)
+                in_neg_list = True
+                continue
+            if in_neg_list:
+                seg_words = WORD_RE.findall(seg)
+                continues_neg = (
+                    bool(_OR_CONTINUATION_RE.match(seg))
+                    or bool(_AND_NEG_CONTINUATION_RE.match(seg))
+                    or (len(seg_words) <= 4 and not POSITIVE_CLAUSE_PIVOT_RE.search(seg))
+                )
+                if continues_neg:
+                    excluded_spans.append(seg)
+                    continue
+                in_neg_list = False
+            positive_parts.append(seg)
+
+    return ", ".join(positive_parts), excluded_spans
+
+
+def parse_genre_polarity(text):
+    """Separate positively requested genres/subgenres from negated or comparative exclusions."""
+    positive_text, excluded_spans = _split_polarity_clauses(text)
+    if not positive_text and not excluded_spans:
+        return {
+            "positive_genres": [],
+            "excluded_genres": [],
+            "positive_subgenres": [],
+            "excluded_subgenres": [],
+            "positive_text": "",
+            "excluded_spans": [],
+        }
+    excluded_text = ", ".join(excluded_spans)
+
+    pos_genres = _match_aliases_in_text(positive_text, GENRE_ALIASES)
+    if "electronic-trap" in pos_genres and "trap" in pos_genres:
+        pos_genres.remove("trap")
+    pos_genres = sorted(set(pos_genres))
+
+    raw_excl_genres = _match_aliases_in_text(excluded_text, GENRE_ALIASES) if excluded_text else []
+    if "electronic-trap" in raw_excl_genres and "trap" in raw_excl_genres:
+        raw_excl_genres.remove("trap")
+    # Positive requested genre beats an excluded sibling subgenre (e.g., deep house with 'no 90s techno')
+    excl_genres = sorted(set(raw_excl_genres) - set(pos_genres))
+
+    pos_subgenres = sorted(set(_match_aliases_in_text(positive_text, SUBGENRE_ALIASES)))
+    excl_subgenres = sorted(set(_match_aliases_in_text(excluded_text, SUBGENRE_ALIASES)) - set(pos_subgenres)) if excluded_text else []
+
+    return {
+        "positive_genres": pos_genres,
+        "excluded_genres": excl_genres,
+        "positive_subgenres": pos_subgenres,
+        "excluded_subgenres": excl_subgenres,
+        "positive_text": positive_text,
+        "excluded_spans": excluded_spans,
+    }
+
+
+def strip_negated_clauses(text):
+    """Return only the non-negated portion of text for positive routing and lexical scoring."""
+    positive_text, _ = _split_polarity_clauses(text)
+    return positive_text
+
+
+def _families_for_genres(genres):
+    fams = set()
+    for g in genres or ():
+        gl = str(g).casefold()
+        for fam, members in GENRE_FAMILIES.items():
+            if gl in members:
+                fams.add(fam)
+    return fams
+
+
+def assess_technique_applicability(
+    tech,
+    *,
+    positive_genres=(),
+    excluded_genres=(),
+    instrumental=False,
+    models=(),
+    effects=(),
+    hybrid_bridge_ids=(),
+):
+    """Determine whether a registered technique is applicable to the brief's positive intent.
+
+    Returns (applicable: bool, reason: str). Shared by retrieval and method enforcement
+    so an inapplicable technique is neither promoted nor falsely corroborated.
+    """
+    tid = tech["id"]
+    app = tech["applicability"]
+    vmodes = set(app["vocal_modes"])
+
+    if instrumental and "instrumental_none" not in vmodes and "any" not in vmodes:
+        return False, "contraindicated_instrumental_zero_vocals"
+    if not instrumental and vmodes == {"instrumental_none"}:
+        return False, "instrumental_only_technique"
+
+    if models:
+        app_models = set(app["applicable_models"])
+        v6_ok = "suno-v6-family" in app_models and all(m.startswith("suno-v6") for m in models)
+        if "model-independent" not in app_models and not (set(models) & app_models) and not v6_ok:
+            return False, "model_version_mismatch"
+
+    conv = {g.casefold() for g in app["genres_conventional"]}
+    hyb = {g.casefold() for g in app["genres_hybrid_experimental"]}
+    if conv & BROAD_GENRE_MARKERS:
+        return True, "broadly_applicable"
+
+    pos_set = {g.casefold() for g in (positive_genres or ())}
+    excl_set = {g.casefold() for g in (excluded_genres or ())}
+    pos_fams = _families_for_genres(pos_set)
+    excl_fams = _families_for_genres(excl_set) - pos_fams
+    conv_fams = _families_for_genres(conv)
+    hyb_fams = _families_for_genres(hyb)
+
+    # Explicitly allowed if conditioning selected this technique as an active hybrid bridge
+    if tid in (hybrid_bridge_ids or ()):
+        return True, "deliberate_hybrid_bridge"
+
+    # Explicit exclusion blocks narrowly scoped techniques from excluded genre families
+    if excl_fams and conv_fams and conv_fams.issubset(excl_fams):
+        return False, "excluded_genre_contraindicated"
+
+    # When positive genres are known, narrowly single-family techniques (e.g. metal-only,
+    # corrido-only, rap-only) must match a requested genre family (or an intentional hybrid pair)
+    if pos_fams and conv_fams and not (pos_fams & conv_fams):
+        # Allow legitimate hybrid transfer ONLY when hybrid_experimental explicitly targets
+        # the requested family AND a compatible effect/intent warrants transfer (not metal guitar
+        # chugs bleeding into pure EDM/house because of the word 'breakdown' or 'motif').
+        narrow_metal_only = conv_fams == {"metal"}
+        if narrow_metal_only:
+            return False, "genre_mismatch_metal_not_requested"
+        narrow_latin_only = conv_fams <= {"latin", "country"} and "latin" in conv_fams
+        if narrow_latin_only and "bilingual_spanglish_prosody" not in (effects or ()):
+            return False, "genre_mismatch_latin_not_requested"
+        narrow_rap_only = conv_fams == {"rap"}
+        if narrow_rap_only and "rap" not in pos_fams:
+            return False, "genre_mismatch_rap_not_requested"
+        if not (pos_fams & hyb_fams) and not (hyb & BROAD_GENRE_MARKERS):
+            return False, "genre_mismatch_inapplicable"
+
+    return True, "applicable"
 
 EFFECT_PROFILES = {
     "vocal_chops_stabs": {
@@ -221,8 +469,9 @@ EFFECT_PROFILES = {
     },
     "short_form_instrumental_breakdown": {
         "patterns": (
-            r"\b(?:\d{1,2}[- ]?second|30s|60s|short[- ]form)\b.*\b(?:breakdown|instrumental)\b",
-            r"\b(?:instrumental\s+breakdown|breakdown\s+with\s+no\s+vocals)\b",
+            r"\b(?:\d{1,2}[- ]?second|30s|60s|short[- ]form)\b.*\binstrumental\b",
+            r"\binstrumental\b.*\b(?:breakdown|\d{1,2}[- ]?second|30s|60s|short[- ]form)\b",
+            r"\b(?:instrumental\s+breakdown|breakdown\s+with\s+no\s+vocals|cue[- ]only\s+breakdown)\b",
         ),
         "sub_distinction": "Strict bar-budgeted cue-only instrumental metal/bass breakdown with positive rhythmic guitar/sub role and zero vocals",
         "conventional_genres": ("metal", "thrash", "edm"),
@@ -254,28 +503,25 @@ EFFECT_PROFILES = {
 
 
 def detect_genres(text):
-    """Detect normalized genres mentioned in a creative brief or Style string."""
-    low = (text or "").casefold()
-    found = []
-    for canonical_genre, phrases in GENRE_ALIASES.items():
-        for phrase in phrases:
-            if re.search(r"(?<![\w-])" + re.escape(phrase) + r"(?![\w-])", low):
-                found.append(canonical_genre)
-                break
-    # Avoid collapsing 'electronic trap' into only generic 'trap' without keeping electronic-trap
-    if "electronic-trap" in found and "trap" in found:
-        found.remove("trap")
-    return sorted(set(found))
+    """Detect positively requested normalized genres in a brief or Style string (excluding negated genres)."""
+    return parse_genre_polarity(text)["positive_genres"]
 
 
 def detect_effects(text):
-    """Detect requested musical/performance effects from query, brief, or cues."""
-    low = (text or "").casefold()
+    """Detect positively requested musical/performance effects from query, brief, or cues."""
+    polarity = parse_genre_polarity(text)
+    pos_low = (polarity["positive_text"] or "").casefold()
+    raw_low = (text or "").casefold()
     matched = []
     for effect_id, spec in EFFECT_PROFILES.items():
-        # A bounded local negation heuristic, not a full natural-language parser.
-        hits=[m for pat in spec["patterns"] for m in re.finditer(pat,low)]
-        if any(not re.search(r"\b(?:no|without|avoid|exclude|omit)\s+(?:[a-z-]+\s+){0,2}$",low[:m.start()]) for m in hits):
+        # Match against positive (non-negated) clauses; for short_form_instrumental_breakdown
+        # also inspect raw_low ONLY for the explicit 'breakdown with no vocals' phrase.
+        search_target = raw_low if effect_id == "short_form_instrumental_breakdown" else pos_low
+        hits = [m for pat in spec["patterns"] for m in re.finditer(pat, search_target)]
+        if effect_id == "short_form_instrumental_breakdown":
+            if re.search(r"\b(?:no|not|avoid)\s+(?:an?\s+)?instrumental\b", raw_low):
+                continue
+        if any(not re.search(r"\b(?:no|without|avoid|exclude|omit)\s+(?:[a-z-]+\s+){0,2}$", search_target[:m.start()]) for m in hits):
             matched.append(effect_id)
     return matched
 
@@ -387,14 +633,22 @@ def analyze_genre_conditioning(
 ):
     """Produce the 7-part genre-conditioned compatibility and bridge analysis."""
     combined_text = " ".join(x for x in (intent, target_genre or "", style) if x)
-    genres = detect_genres(target_genre) if target_genre else detect_genres(combined_text)
-    for g in detect_genres(combined_text):
+    polarity = parse_genre_polarity(combined_text)
+    genres = detect_genres(target_genre) if target_genre else list(polarity["positive_genres"])
+    for g in polarity["positive_genres"]:
         if g not in genres:
             genres.append(g)
+    excluded_genres = list(polarity["excluded_genres"])
+    if exclude:
+        ex_pol = parse_genre_polarity(f"exclude {exclude}")
+        for eg in ex_pol["excluded_genres"]:
+            if eg not in genres and eg not in excluded_genres:
+                excluded_genres.append(eg)
+    excluded_genres = sorted(set(excluded_genres))
     effects = detect_effects(combined_text)
 
-    # Detect cross-genre narrative/vocal friction explicitly described in intent
-    low_intent = (combined_text or "").casefold()
+    # Detect cross-genre narrative/vocal friction explicitly described in positive intent
+    low_intent = (polarity["positive_text"] or "").casefold()
     if ("country" in genres and any(g in ("metal", "thrash") for g in genres)) and "extreme_metal_harsh_vocals" not in effects:
         if re.search(r"\b(?:growl|scream|harsh|extreme)\b", low_intent):
             effects.append("extreme_metal_harsh_vocals")
@@ -542,6 +796,9 @@ def analyze_genre_conditioning(
     return {
         "mode": overall_mode,
         "detected_genres": genres,
+        "excluded_genres": excluded_genres,
+        "positive_subgenres": polarity["positive_subgenres"],
+        "excluded_subgenres": polarity["excluded_subgenres"],
         "detected_effects": effects,
         "effect_conditioning": effect_analyses,
         "affordance_inspection": affordance_report,
@@ -597,9 +854,10 @@ def compare_timing_paradigms():
 def recommend_timing_profile(genre, *, requested_feel=""):
     """Recommend concrete Style/Arrangement timing descriptors for a genre and feel."""
     g_list = detect_genres(f"{genre} {requested_feel}")
-    low = f"{genre} {requested_feel}".casefold()
+    low = strip_negated_clauses(f"{genre} {requested_feel}").casefold()
     wants_machine = bool(re.search(r"\b(?:machine[- ]tight|quantized|industrial|mechanical|sequenced|djent|polyrhythmic)\b", low))
-    wants_human = bool(re.search(r"\b(?:humaniz(?:ed|ation)|live\s+drums?|swung|laid[- ]back|pocket|ghost\s+notes|organic)\b", low))
+    wants_human = bool(re.search(r"\b(?:humaniz(?:ed|ation)|live\s+drums?|swung|swing|laid[- ]back|pocket|ghost\s+notes?|ghost\s+hits?|organic|groove[- ]first)\b", low))
+    is_house_groove = bool(re.search(r"\b(?:deep\s+house|club\s+house|tech\s+house|melodic\s+house|house)\b", low))
 
     if wants_machine and wants_human:
         return {
@@ -609,6 +867,15 @@ def recommend_timing_profile(genre, *, requested_feel=""):
                 " Contrast razor-tight quantized industrial/programmed percussion transients on the rhythmic grid "
                 "against expressive behind-the-beat vocal/lead phrasing with intentional ghost-note dynamics (avoid sloppy random timing)."
             ).strip(),
+        }
+    if is_house_groove and wants_human and not wants_machine:
+        return {
+            "paradigm": "layered_contrast_pocket_over_tight_grid",
+            "technique_ids": ["tech-groove-structured-humanization"],
+            "style_descriptor": (
+                "Tight club kick-to-sub anchor paired with swung 16th hi-hats, velocity-shaped ghost percussion, "
+                "and behind-the-beat expressive phrasing (structured groove pocket, not random timing drift)."
+            ),
         }
     if wants_machine or any(g in ("industrial", "edm", "electronic-trap") for g in g_list):
         return {

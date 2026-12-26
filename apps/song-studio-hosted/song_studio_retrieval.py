@@ -23,9 +23,13 @@ import music_kb
 from song_studio import sha
 from song_studio_genre_conditioning import (
     analyze_genre_conditioning,
+    assess_technique_applicability,
+    parse_genre_polarity,
     recommend_timing_profile,
+    strip_negated_clauses,
 )
 from song_studio_lexicon import lookup_lexicon
+from song_studio_production_path import build_production_decision_guide
 from song_studio_reference_features import derive_reference_informed_plan
 from song_studio_technique_registry import (
     bind_registry_to_store,
@@ -58,8 +62,8 @@ STAGE_TO_APPLICABILITY = {
 
 # Practitioner & domain synonym expansions (evaluated against raw tokens)
 SYNONYM_EXPANSIONS = {
-    "stab": ("vocal", "chops", "stabs", "slicing", "sampler", "percussive"),
-    "stabs": ("vocal", "chops", "stabs", "slicing", "sampler", "percussive"),
+    "stab": ("stabs", "percussive", "accent"),
+    "stabs": ("stab", "percussive", "accent"),
     "chop": ("vocal", "chops", "slicing", "retriggering", "sampler"),
     "chops": ("vocal", "chops", "slicing", "retriggering", "sampler"),
     "sarcastic": ("satire", "satirical", "hypocrisy", "irony", "subtext", "understatement"),
@@ -81,7 +85,7 @@ SYNONYM_EXPANSIONS = {
     "growls": ("guttural", "harsh", "extreme", "metal", "scream", "affordance"),
     "growl": ("guttural", "harsh", "extreme", "metal", "scream", "affordance"),
     "guttural": ("harsh", "growl", "extreme", "metal", "scream"),
-    "breakdown": ("short-form", "half-time", "chugs", "palm-muted", "bar-budget"),
+    "breakdown": ("half-time", "transition", "section", "release"),
     "reference": ("reference-informed", "stylistic", "dna", "structural", "original"),
     "betrayal": ("satire", "hypocrisy", "contradiction", "subtext", "corridos"),
     "double-time": ("rap", "cadence", "staccato", "drill", "pocket"),
@@ -103,12 +107,16 @@ NEGATION_SPAN_RE = re.compile(
 )
 
 
-def tokenize_search(text, *, expand_synonyms=False):
-    """Normalize text into search tokens excluding stopwords and negated spans."""
+def tokenize_search(text, *, expand_synonyms=False, strip_negations=True):
+    """Normalize text into search tokens excluding stopwords and (for queries) negated clauses."""
     if not isinstance(text, str) or not text.strip():
         return []
     norm = unicodedata.normalize("NFKC", text).casefold().replace("–", "-").replace("—", "-")
-    cleaned = NEGATION_SPAN_RE.sub(" ", norm)
+    if strip_negations:
+        cleaned = strip_negated_clauses(norm)
+        cleaned = NEGATION_SPAN_RE.sub(" ", cleaned)
+    else:
+        cleaned = norm
     raw_tokens = re.findall(r"[a-z0-9áéíóúüñ]+(?:-[a-z0-9áéíóúüñ]+)?", cleaned)
     tokens = []
     for tok in raw_tokens:
@@ -188,7 +196,7 @@ class _BM25Corpus:
             length = 0.0
             seen_terms = set()
             for weight, text in weighted_fields:
-                toks = tokenize_search(text, expand_synonyms=False)
+                toks = tokenize_search(text, expand_synonyms=False, strip_negations=False)
                 for t in toks:
                     tf[t] += weight
                     length += weight
@@ -435,7 +443,7 @@ def _focused_record_excerpt(record, query_tokens, max_chars):
         return content[:max_chars]
     scored = []
     for idx, blk in enumerate(blocks):
-        btoks = set(tokenize_search(blk, expand_synonyms=False))
+        btoks = set(tokenize_search(blk, expand_synonyms=False, strip_negations=False))
         overlap = len(qset & btoks)
         heading_bonus = 2 if blk.startswith("#") or "## 3." in blk else 0
         scored.append((overlap + heading_bonus, idx, blk))
@@ -489,13 +497,16 @@ def retrieve_operational_intelligence(
     bound_map = {t["id"]: t for t in bound["techniques"]}
     negations = extract_negations(intent)
     low_intent = (intent or "").casefold()
+    polarity = parse_genre_polarity(intent)
+    pos_text = polarity["positive_text"]
+    pos_low = pos_text.casefold()
     instrumental = (
         ("vocals" in negations or bool(re.search(r"\b(?:instrumental(?: only)?|wordless)\b", low_intent)))
         and "instrumental" not in negations
     )
 
-    query_tokens = tokenize_search(intent, expand_synonyms=True)
-    raw_tokens = set(tokenize_search(intent, expand_synonyms=False))
+    query_tokens = tokenize_search(pos_text, expand_synonyms=True)
+    raw_tokens = set(tokenize_search(pos_text, expand_synonyms=False))
     target_stages = STAGE_TO_APPLICABILITY.get(stage, frozenset((stage,)))
 
     conditioning = analyze_genre_conditioning(
@@ -505,6 +516,7 @@ def retrieve_operational_intelligence(
         exclude=exclude,
     )
     detected_genres = conditioning["detected_genres"]
+    excluded_genres = conditioning.get("excluded_genres", [])
     models = sorted({
         "suno-" + m.replace(" ", "-")
         for m in re.findall(r"(?<![\w.])v(?:6(?:\.1)?|5(?:\.5)?|4(?:\.5)?|3(?:\.5)?)(?:[ -]wild|[ -]mini)?(?![\w.])", low_intent)
@@ -513,13 +525,13 @@ def retrieve_operational_intelligence(
     ref_plan = None
     if reference_profile is not None or re.search(
         r"\b(?:reference[- ]informed|reference\s+(?:song|track|artist|lyrics?)|inspired\s+by|in\s+the\s+style\s+of|stylistic\s+dna)\b",
-        low_intent,
+        pos_low,
     ):
-        ref_plan = derive_reference_informed_plan(intent, reference_profile=reference_profile)
+        ref_plan = derive_reference_informed_plan(pos_text, reference_profile=reference_profile)
 
     timing_rec = None
-    if re.search(r"\b(?:humaniz\w*|microtiming|microrhythm|live\s+drums?|machine[- ]tight|quantized|industrial\s+percussion|random\s+jitter)\b", low_intent):
-        timing_rec = recommend_timing_profile(" ".join(detected_genres), requested_feel=intent)
+    if re.search(r"\b(?:humaniz\w*|microtiming|microrhythm|live\s+drums?|machine[- ]tight|quantized|industrial\s+percussion|random\s+jitter|swung|swing|groove[- ]first|pocket)\b", pos_low):
+        timing_rec = recommend_timing_profile(" ".join(detected_genres), requested_feel=pos_text)
 
     bm25_tech_scores = idx._tech_bm25_by_vis[eff_vis].score(query_tokens)
     bm25_rec_scores = idx._rec_bm25_by_vis[eff_vis].score(query_tokens)
@@ -529,8 +541,34 @@ def retrieve_operational_intelligence(
     contested_disclosures = []
 
     cond_priority_ids = list(conditioning["recommended_technique_ids"])
+    hybrid_bridge_ids = set(cond_priority_ids) if conditioning["mode"] == "deliberate_hybrid_with_supporting_bridge" else set()
     ref_priority_ids = list(ref_plan["recommended_technique_ids"]) if ref_plan else []
     timing_priority_ids = list(timing_rec["technique_ids"]) if timing_rec else []
+
+    # Applicable foundational production/vocal techniques: give score support and protect
+    # core low-end ownership / expressive vocal acting from displacement by noisy extras,
+    # WITHOUT displacing explicit primary conditioning/bridge/alias targets.
+    core_protected_ids = []
+    if stage in ("style", "package", "pre_draft", "revise", "critique", "resume") and (
+        bool(set(detected_genres) & {"edm", "metal", "thrash", "electronic-trap", "trap", "industrial"})
+        or bool(re.search(r"\b(?:sub[- ]?bass|low[- ]?end|bass|mix|kick|frequency|dubstep|house|synth|drop|chug|808)\b", pos_low))
+    ):
+        core_protected_ids.append("tech-prod-low-end-sub-midrange-ownership")
+    if not instrumental and stage in ("style", "package", "pre_draft", "compose", "revise", "resume") and (
+        bool(re.search(r"\b(?:alto|contralto|baritone|tenor|soprano|breathy|gritty|raspy|vibrato|pitch\s+scoop|inflection|solo\s+[\w/-]+\s+vocal|blues|soul|gospel|expressive\s+vocal)\b", pos_low))
+    ):
+        core_protected_ids.append("tech-vocal-expressive-inflection-and-layering")
+
+    production_boost_ids = set(core_protected_ids)
+    if stage in ("style", "package", "pre_draft", "revise", "resume") and bool(
+        re.search(r"\b(?:sub[- ]?bass|bass\s+stab|synth|wavetable|fm|reese|pluck|filter|lead\s+motif|house|dubstep|edm|electronic)\b", pos_low)
+    ):
+        production_boost_ids.add("tech-prod-bass-synth-envelope-interaction")
+    if stage in ("compose", "style", "package", "pre_draft", "revise", "resume") and bool(
+        re.search(r"\b(?:drop|build|breakdown|tension|release|subtract|withheld|transition|pre[- ]drop|arrangement|section)\b", pos_low)
+    ):
+        production_boost_ids.add("tech-prod-tension-subtraction-release-arc")
+    foundational_set = production_boost_ids
 
     for tid, tech in bound_map.items():
         if tech["validation_status"] == "contested_hold":
@@ -545,13 +583,19 @@ def retrieve_operational_intelligence(
                 suppressed.append({"id": tid, "kind": "technique", "reason": "contested_hold_excluded_by_default"})
                 continue
 
-        # Hard contraindications
+        # Hard contraindications & shared genre/vocal/model applicability gate
         vmodes = set(tech["applicability"]["vocal_modes"])
-        if instrumental and "instrumental_none" not in vmodes and "any" not in vmodes:
-            suppressed.append({"id": tid, "kind": "technique", "reason": "contraindicated_instrumental_zero_vocals"})
-            continue
-        if not instrumental and vmodes == {"instrumental_none"} and "short-form" not in low_intent and "breakdown" not in low_intent:
-            suppressed.append({"id": tid, "kind": "technique", "reason": "instrumental_only_technique"})
+        app_ok, app_reason = assess_technique_applicability(
+            tech,
+            positive_genres=detected_genres,
+            excluded_genres=excluded_genres,
+            instrumental=instrumental,
+            models=models,
+            effects=conditioning["detected_effects"],
+            hybrid_bridge_ids=hybrid_bridge_ids,
+        )
+        if not app_ok:
+            suppressed.append({"id": tid, "kind": "technique", "reason": app_reason})
             continue
         if "satire" in negations and tech["domain"] == "rhetoric_subtext" and "satire" in " ".join(tech["aliases"]):
             suppressed.append({"id": tid, "kind": "technique", "reason": "explicitly_negated_satire"})
@@ -563,22 +607,15 @@ def retrieve_operational_intelligence(
             suppressed.append({"id": tid, "kind": "technique", "reason": "explicitly_negated_vocal_chops"})
             continue
 
-        if models:
-            app_models = set(tech["applicability"]["applicable_models"])
-            v6_ok = "suno-v6-family" in app_models and all(m.startswith("suno-v6") for m in models)
-            if "model-independent" not in app_models and not (set(models) & app_models) and not v6_ok:
-                suppressed.append({"id": tid, "kind": "technique", "reason": "model_version_mismatch"})
-                continue
-
         score = bm25_tech_scores.get(tid, 0.0)
         reasons = []
         if score > 0:
             reasons.append(f"bm25:{score:.2f}")
 
-        # Exact alias phrase match bonus
+        # Exact alias phrase match bonus against positive (non-negated) intent only
         for alias in tech["aliases"]:
             al = alias.casefold()
-            if len(al) >= 4 and al in low_intent:
+            if len(al) >= 4 and re.search(r"(?<![\w-])" + re.escape(al) + r"(?![\w])", pos_low):
                 score += 6.0
                 reasons.append(f"alias:{al}")
                 break
@@ -593,6 +630,9 @@ def retrieve_operational_intelligence(
         if tid in timing_priority_ids:
             score += 11.5
             reasons.append("microrhythm_timing_paradigm")
+        if tid in foundational_set:
+            score += 6.5 if tid in core_protected_ids else 4.0
+            reasons.append("foundational_applicable_method")
 
         # Genre facet boost
         conv_g = {g.casefold() for g in tech["applicability"]["genres_conventional"]}
@@ -616,11 +656,53 @@ def retrieve_operational_intelligence(
 
     scored_techniques.sort(key=lambda x: (-x[0], x[1]))
 
-    # Select top techniques without duplicates and expand missing prerequisites (`tech-*`)
+    # Select top techniques without duplicates: primary explicit matches (conditioning,
+    # timing, reference, high BM25) lead, while core applicable foundational methods
+    # (low-end ownership / expressive vocal casting) are guaranteed slots inside the budget
+    # rather than displaced by lower-signal optional BM25 hits.
     chosen_techs = []
     chosen_tech_ids = set()
     tech_reasons = {}
     deferred_prereqs = []
+
+    scored_by_tid = {tid: (score, tech, reasons) for score, tid, tech, reasons in scored_techniques}
+    primary_priority_ids = sorted(
+        list(dict.fromkeys(list(cond_priority_ids) + list(ref_priority_ids) + list(timing_priority_ids))),
+        key=lambda tid: (-scored_by_tid[tid][0], tid) if tid in scored_by_tid else (0.0, tid),
+    )
+
+    def _add_chosen(tid):
+        if tid not in scored_by_tid or tid in chosen_tech_ids or len(chosen_techs) >= max_techniques:
+            return
+        sc, tc, rs = scored_by_tid[tid]
+        chosen_techs.append(tc)
+        chosen_tech_ids.add(tid)
+        tech_reasons[tid] = {"score": sc, "signals": rs}
+        for prereq in tc["prerequisites"]:
+            if prereq.startswith("tech-") and prereq in bound_map:
+                deferred_prereqs.append((round(sc * 0.75, 3), prereq, tid))
+
+    # Top 2 highest-scoring primary conditioning/reference/timing techniques lead
+    for ptid in primary_priority_ids[:2]:
+        _add_chosen(ptid)
+
+    # Protect primary foundational production/vocal technique before filling remaining slots
+    # so core low-end ownership or expressive vocal acting is not displaced by tighter-fit extras
+    if primary_priority_ids:
+        for ftid in core_protected_ids[:1]:
+            _add_chosen(ftid)
+
+    # Reserve the top-scoring overall match if not already chosen (e.g., half-time in dubstep)
+    if scored_techniques:
+        _add_chosen(scored_techniques[0][1])
+
+    # Any remaining protected foundational techniques follow
+    for ftid in core_protected_ids:
+        _add_chosen(ftid)
+
+    # Remaining primary priority techniques follow
+    for ptid in primary_priority_ids[2:]:
+        _add_chosen(ptid)
 
     for score, tid, tech, reasons in scored_techniques:
         if tid in chosen_tech_ids:
@@ -637,20 +719,28 @@ def retrieve_operational_intelligence(
             if prereq.startswith("tech-") and prereq in bound_map:
                 deferred_prereqs.append((round(score * 0.75, 3), prereq, tid))
 
-    # Promote any unchosen prerequisites right after the primary techniques they support
+    # Promote any unchosen applicable prerequisites right after the primary techniques they support
     for pscore, prereq, parent_tid in deferred_prereqs:
         if prereq in chosen_tech_ids or len(chosen_techs) >= max_techniques:
             continue
         pt = bound_map[prereq]
-        pvmodes = set(pt["applicability"]["vocal_modes"])
-        if instrumental and "instrumental_none" not in pvmodes and "any" not in pvmodes:
+        p_ok, _ = assess_technique_applicability(
+            pt,
+            positive_genres=detected_genres,
+            excluded_genres=excluded_genres,
+            instrumental=instrumental,
+            models=models,
+            effects=conditioning["detected_effects"],
+            hybrid_bridge_ids=hybrid_bridge_ids,
+        )
+        if not p_ok:
             continue
         chosen_techs.append(pt)
         chosen_tech_ids.add(prereq)
         tech_reasons[prereq] = {"score": pscore, "signals": [f"prerequisite_of:{parent_tid}"]}
 
     # Enforce character budget across techniques + anchored canonical record excerpts
-    tech_budget = int(context_budget_chars * 0.70)
+    tech_budget = int(context_budget_chars * 0.72)
     rec_budget = context_budget_chars - tech_budget
 
     rendered_techs = []
@@ -669,13 +759,36 @@ def retrieve_operational_intelligence(
         rendered_full_refs.append((compact, tech["resolved_records"]))
         used_chars += serialized_len
 
-    # Rank canonical records anchored by selected techniques + direct BM25
+    # Rank canonical records anchored by selected techniques + direct BM25,
+    # keeping genre-specific blueprint playbooks aligned with positive (non-excluded) genres.
+    from song_studio_genre_conditioning import _families_for_genres
+    pos_fams = _families_for_genres(detected_genres)
+    excl_fams = _families_for_genres(excluded_genres) - pos_fams
+
+    def _record_genre_compatible(rec_obj):
+        card = rec_obj.get("details", {}).get("playbook_card", {})
+        if card.get("pack_id") != "pack-4-genre-blueprints":
+            return True
+        c_genres = {g.casefold() for g in card.get("genres", [])}
+        if "hybrid" in c_genres or "all-genres" in c_genres:
+            return True
+        c_fams = _families_for_genres(c_genres)
+        if excl_fams and c_fams and c_fams.issubset(excl_fams):
+            return False
+        if pos_fams and c_fams and not (pos_fams & c_fams):
+            return False
+        return True
+
     candidate_rec_scores = defaultdict(float)
     rec_reasons = defaultdict(list)
     for t_entry, resolved_recs in rendered_full_refs:
         t_score = t_entry["selection"]["score"]
         for rank_idx, rr in enumerate(resolved_recs):
             rid = rr["id"]
+            rec_obj = current.get(rid)
+            if rec_obj and not _record_genre_compatible(rec_obj):
+                suppressed.append({"id": rid, "kind": "record", "reason": "genre_mismatch_blueprint_filtered"})
+                continue
             boost = max(3.0, t_score * (0.9 if rank_idx == 0 else 0.55))
             candidate_rec_scores[rid] += boost
             rec_reasons[rid].append(f"anchors:{t_entry['id']}")
@@ -683,6 +796,9 @@ def retrieve_operational_intelligence(
     for rid, bscore in bm25_rec_scores.items():
         rec = current.get(rid)
         if not rec or not _is_record_retrievable(rec, current, eff_vis):
+            continue
+        if not _record_genre_compatible(rec):
+            suppressed.append({"id": rid, "kind": "record", "reason": "genre_mismatch_blueprint_filtered"})
             continue
         card = rec.get("details", {}).get("playbook_card", {})
         if instrumental and (
@@ -740,19 +856,63 @@ def retrieve_operational_intelligence(
             ],
         })
 
-    # Retrieve relevant structured musical lexicon entries within remaining budget
+    # Retrieve relevant structured musical lexicon entries within remaining budget,
+    # filtered by positive language/genre relevance so unrelated regional or foreign slang never leaks.
     selected_lexicon = []
     if not instrumental and max_lexicon_entries > 0:
         inferred_mature = bool(
-            re.search(r"\b(?:mature|somber|grief|mourning|funeral|eulogy|solemn|elegy)\b", low_intent)
+            re.search(r"\b(?:mature|somber|grief|mourning|funeral|eulogy|solemn|elegy)\b", pos_low)
+        )
+        wants_spanish = bool(
+            re.search(r"\b(?:spanish|spanglish|bilingual|latin|mexican|corridos?|narcocorridos?|sinaloa|reggaeton|synalepha|asonante)\b", pos_low)
+            or "corridos" in detected_genres
         )
         lex_hits = lookup_lexicon(
-            intent,
+            pos_text,
             mature_context=inferred_mature,
             include_cautionary=False,
             include_meta_cues=(stage in ("style", "package")),
-        )[:max_lexicon_entries]
+        )
+        explicit_lex_intent = bool(
+            re.search(r"\b(?:slang|idiom|metaphor|wordplay|insult|roast|vernacular|ad[- ]?lib|vocable|collocation|vocabulary|imagery|rhyme)\b", pos_low)
+        )
+        genre_to_lex = {
+            "metal": {"extreme_metal", "metal", "metalcore", "groove_metal", "thrash"},
+            "thrash": {"extreme_metal", "metal", "thrash"},
+            "rap": {"hip_hop", "battle_rap", "boom_bap", "rap"},
+            "trap": {"atlanta_southern_trap", "trap", "hip_hop"},
+            "electronic-trap": {"trap", "atlanta_southern_trap", "hip_hop", "edm"},
+            "uk-drill": {"uk_drill", "grime", "hip_hop"},
+            "country": {"country", "americana", "folk"},
+            "corridos": {"corridos", "corridos_tumbados", "latin_trap", "spanish_rap"},
+            "rnb": {"rnb", "soul", "gospel"},
+            "edm": {"edm", "electronic", "house", "dubstep"},
+            "pop": {"pop"},
+        }
+        allowed_lex_genres = set()
+        for g in detected_genres:
+            allowed_lex_genres |= genre_to_lex.get(g, {g})
+
+        filtered_lex = []
         for litem in lex_hits:
+            lang = litem.get("language", "en")
+            if lang != "en" and not wants_spanish:
+                continue
+            if detected_genres:
+                item_genres = set(litem["genre_associations"]["primary"]) | set(litem["genre_associations"]["compatible"])
+                is_general_en = (
+                    lang == "en"
+                    and litem.get("region") == "transregional"
+                    and ("general" in item_genres or "pop" in item_genres or "rnb" in item_genres)
+                )
+                if not (item_genres & allowed_lex_genres):
+                    if not (is_general_en and explicit_lex_intent):
+                        continue
+            filtered_lex.append(litem)
+            if len(filtered_lex) >= max_lexicon_entries:
+                break
+
+        for litem in filtered_lex:
             c_lex = _render_compact_lexicon_entry(litem)
             lex_len = len(json.dumps(c_lex, ensure_ascii=False, separators=(",", ":")))
             if used_chars + lex_len > context_budget_chars:
@@ -820,6 +980,7 @@ def retrieve_operational_intelligence(
         "stage": stage,
         "query_classification": {
             "detected_genres": detected_genres,
+            "excluded_genres": excluded_genres,
             "detected_effects": conditioning["detected_effects"],
             "models": models,
             "instrumental": instrumental,
@@ -840,6 +1001,17 @@ def retrieve_operational_intelligence(
     }
     receipt = {**receipt_core, "receipt_sha256": sha(receipt_core)}
 
+    production_decision_path = build_production_decision_guide(
+        intent,
+        store_records=current,
+        positive_genres=detected_genres,
+        excluded_genres=excluded_genres,
+        positive_subgenres=conditioning.get("positive_subgenres", []),
+        excluded_subgenres=conditioning.get("excluded_subgenres", []),
+        instrumental=instrumental,
+        selected_technique_ids=[t["id"] for t in rendered_techs],
+    )
+
     return {
         "policy": RETRIEVAL_POLICY,
         "stage": stage,
@@ -848,6 +1020,7 @@ def retrieve_operational_intelligence(
         "lexicon_entries": selected_lexicon,
         "records": selected_records,
         "conditioning": conditioning,
+        "production_decision_path": production_decision_path,
         "reference_plan": ref_plan,
         "timing_recommendation": timing_rec,
         "evidence_disclosures": evidence_disclosures,

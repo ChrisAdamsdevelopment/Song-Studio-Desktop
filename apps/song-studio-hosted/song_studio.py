@@ -128,6 +128,45 @@ class Studio:
         q="SELECT * FROM events WHERE run_id=?";args=[rid]
         if kind:q+=" AND kind=?";args.append(kind)
         return [{"seq":r["seq"],"kind":r["kind"],"data":json.loads(r["data"]),"at":r["created"]} for r in c.execute(q+" ORDER BY seq",args)]
+    def _stage_query_text(self,active):
+        parts=[]
+        avoids=[]
+        for stage_name,entry in active.items():
+            payload=entry.get("payload") or {}
+            if not isinstance(payload,dict):continue
+            if stage_name=="intent":
+                for k in ("objective","audience","emotional_posture"):
+                    if payload.get(k):parts.append(str(payload[k]))
+                for item in payload.get("keep") or ():
+                    if item:parts.append(str(item))
+                for item in payload.get("avoid") or ():
+                    if item:avoids.append(f"avoid {item}")
+            elif stage_name=="concept":
+                for k in ("premise","narrator","belief","contradiction","stakes","turn","subtext","resolution"):
+                    if payload.get(k):parts.append(str(payload[k]))
+                for item in payload.get("evidence") or ():
+                    if item:parts.append(str(item))
+            elif stage_name=="identity":
+                for k in ("voice","diction","perspective","time","imagery","rhythm"):
+                    if payload.get(k):parts.append(str(payload[k]))
+                for inf in payload.get("influences") or ():
+                    if isinstance(inf,dict):
+                        for ik in ("function","traits"):
+                            if inf.get(ik):parts.append(str(inf[ik]))
+            elif stage_name=="plan":
+                for k in ("hook_strategy","rhyme_strategy","performance","contrast"):
+                    if payload.get(k):parts.append(str(payload[k]))
+                for sec in payload.get("sections") or ():
+                    if isinstance(sec,dict):
+                        for sk in ("label","purpose","delivery"):
+                            if sec.get(sk):parts.append(str(sec[sk]))
+                for br in payload.get("branches") or ():
+                    if isinstance(br,dict) and br.get("direction"):
+                        parts.append(str(br["direction"]))
+        out=". ".join(p.strip() for p in parts if isinstance(p,str) and p.strip())
+        if avoids:
+            out=(out+"; " if out else "")+", ".join(avoids)
+        return out
     def _background(self,c,rid,m,active,stage):
         if self.background_loader is None:return None
         saved=self._events(c,rid,"working_copy_saved")
@@ -136,7 +175,10 @@ class Studio:
         if work.get("arrangement_note"):work_context.append(work["arrangement_note"])
         context={"manifest":sha(m),"stages":{k:v["sha256"] for k,v in active.items()},"working_revision":work["revision"],"working_context":sha(work_context)}
         # No private lyric text sent to a provider; this is local server retrieval only.
-        query=" ".join([m["brief"]]+(["instrumental only"] if m["mode"]=="instrumental" else [])+work_context+[canonical(v["payload"]) for v in active.values()])
+        # Extract semantic values only (never raw JSON keys like 'subtext' or un-negated intent.avoid).
+        stage_text=self._stage_query_text(active)
+        query_parts=[m["brief"]]+(["instrumental only"] if m["mode"]=="instrumental" else [])+[w for w in work_context if w]+([stage_text] if stage_text else [])
+        query="; ".join(p.strip() for p in query_parts if isinstance(p,str) and p.strip())
         packet=self.background_loader(query,stage)
         if not packet["records"]:raise ValueError("background music methods unavailable")
         return {**packet,"run_id":rid,"context":context,"receipt_sha256":sha({"run_id":rid,"context":context,"packet":packet})}
@@ -263,6 +305,16 @@ class Studio:
                 if fdata.get("candidate_id")==cid and isinstance(fdata.get("outcome"),dict):
                     listening_ev=fdata["outcome"]
                     break
+        parent_lyrics=None
+        if p.get("parent_candidate_id"):
+            try:
+                parent_pkg,_,_=self._raw_candidate(c,rid,p["parent_candidate_id"])
+                parent_lyrics=parent_pkg.get("lyrics","")
+            except Exception:
+                parent_lyrics=None
+        saved_wc=self._events(c,rid,"working_copy_saved")
+        arr_note=p.get("arrangement_note") or (saved_wc[-1]["data"].get("arrangement_note") if saved_wc else None)
+        active_plan=active.get("plan",{}).get("payload") if isinstance(active,dict) else None
         return evaluate_candidate_method_application(
             {"request":m["brief"],"mode":m["mode"],"source_text":m["source"],"protected":m["protected"],"forbidden":m["forbidden"]},
             {k:p[k] for k in ("title","lyrics","style","exclude")},
@@ -273,6 +325,9 @@ class Studio:
             reference_skip_reason=decls.get("reference_skip_reason"),
             model_critique_reviews=reviews_list,
             listening_evidence=listening_ev,
+            active_plan=active_plan,
+            parent_lyrics=parent_lyrics,
+            arrangement_note=arr_note,
         )
     def submit(self,rid,title,lyrics,style_parts,exclude="",writer="declared_external",parent_candidate_id=None,revision_note="",branch=None,model="unknown",breakdown=None,vocal_direction=None,applied_techniques=None,technique_overrides=None,reference_receipt=None,reference_skip_reason=None):
         bounded(title,200,"title");bounded(lyrics,50000,"lyrics",False);bounded(exclude,2000,"exclude",False);bounded(model,200,"model")
