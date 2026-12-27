@@ -527,5 +527,23 @@ class ProductionPathRegressionTests(unittest.TestCase):
         self.assertEqual(enf["overall_status"], "clean")
 
 
+    def test_11_specific_edm_identity_and_negative_vocal_effects(self):
+        cond = analyze_genre_conditioning("45-second instrumental bass house, short syncopated synth stabs, no dubstep or vocal chops")
+        self.assertIn("bass-house", cond["positive_subgenres"])
+        self.assertIn("dubstep", cond["excluded_subgenres"])
+        self.assertNotIn("dubstep", cond["positive_subgenres"])
+        self.assertNotIn("vocal_chops_stabs", cond["detected_effects"])
+        self.assertNotIn("tech-chops-rhythmic-vocal-stabs-slicing", cond["recommended_technique_ids"])
+        melody = analyze_genre_conditioning("Melodic bass with wide chord swells, no house")
+        self.assertIn("edm", melody["detected_genres"])
+        self.assertIn("melodic-bass", melody["positive_subgenres"])
+
+    def test_12_positive_sibling_genre_fusion_and_chops_retained(self):
+        cond = analyze_genre_conditioning("Deliberate bass house and dubstep fusion with pitched vocal chops")
+        self.assertIn("bass-house", cond["positive_subgenres"])
+        self.assertIn("dubstep", cond["positive_subgenres"])
+        self.assertIn("vocal_chops_stabs", cond["detected_effects"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,6 +52,8 @@ SUBGENRE_ALIASES = {
     "melodic-house": ("melodic house", "deep/melodic house", "deep/melodic club house"),
     "tech-house": ("tech house", "tech-house"),
     "club-house": ("club house", "club-house", "groove-first house", "contemporary house", "modern house"),
+    "bass-house": ("bass house", "bass-house"),
+    "melodic-bass": ("melodic bass", "melodic-bass", "future bass", "future-bass"),
     "french-house": ("french house", "french filter house"),
     "progressive-house": ("progressive house",),
     "big-room": ("big room", "big-room"),
@@ -75,7 +77,7 @@ GENRE_FAMILIES = {
     )),
     "edm": frozenset((
         "edm", "electronic", "dubstep", "brostep", "riddim", "tearout", "future-bass",
-        "house", "deep-house", "tech-house", "melodic-house", "club-house",
+        "house", "deep-house", "tech-house", "melodic-house", "club-house", "bass-house", "melodic-bass",
         "french-house", "progressive-house", "big-room", "techno", "trance",
         "psytrance", "dnb", "bass-music", "electronic-trap", "festival-trap", "hyperpop",
     )),
@@ -188,6 +190,8 @@ def parse_genre_polarity(text):
     pos_genres = _match_aliases_in_text(positive_text, GENRE_ALIASES)
     if "electronic-trap" in pos_genres and "trap" in pos_genres:
         pos_genres.remove("trap")
+    if set(_match_aliases_in_text(positive_text, SUBGENRE_ALIASES)) & {"bass-house", "melodic-bass"}:
+        pos_genres.append("edm")
     pos_genres = sorted(set(pos_genres))
 
     raw_excl_genres = _match_aliases_in_text(excluded_text, GENRE_ALIASES) if excluded_text else []
@@ -645,7 +649,7 @@ def analyze_genre_conditioning(
             if eg not in genres and eg not in excluded_genres:
                 excluded_genres.append(eg)
     excluded_genres = sorted(set(excluded_genres))
-    effects = detect_effects(combined_text)
+    effects = detect_effects(polarity["positive_text"])
 
     # Detect cross-genre narrative/vocal friction explicitly described in positive intent
     low_intent = (polarity["positive_text"] or "").casefold()
