@@ -293,8 +293,10 @@ class Studio:
         from song_studio_method_enforcement import evaluate_candidate_method_application
         retrieved_tids=[]
         bg_events=self._events(c,rid,"background_retrieved")
-        if bg_events:
-            op_intel=(bg_events[-1]["data"].get("operational_intelligence") or {})
+        pinned=next((e["data"] for e in reversed(bg_events)
+                     if p.get("background_receipt") and e["data"].get("receipt_sha256")==p["background_receipt"]),{})
+        op_intel=pinned.get("operational_intelligence") or {}
+        if op_intel:
             retrieved_tids=[t["id"] for t in op_intel.get("techniques",[]) if isinstance(t,dict) and "id" in t]
         decls=p.get("method_declarations") or {}
         reviews_list=list(self._reviews(c,rid,cid,ph).values()) if (cid and ph) else []
@@ -318,6 +320,7 @@ class Studio:
         return evaluate_candidate_method_application(
             {"request":m["brief"],"mode":m["mode"],"source_text":m["source"],"protected":m["protected"],"forbidden":m["forbidden"]},
             {k:p[k] for k in ("title","lyrics","style","exclude")},
+            production_path=op_intel.get("production_decision_path"),
             retrieved_technique_ids=retrieved_tids,
             declared_applied_techniques=decls.get("applied_techniques") or (),
             declared_overrides=decls.get("technique_overrides") or (),
@@ -431,6 +434,14 @@ class Studio:
                 actions=[f["action"] for f in findings]
                 applied=any(any(a.startswith("Knowledge "+rid+": ") and len(a.split(": ",1)[1].strip())>=12 for rid in valid_ids) for a in actions)
                 override=any(a.startswith("Knowledge override: ") and len(a.split(": ",1)[1].strip())>=20 for a in actions)
+                path=(packet.get("operational_intelligence") or {}).get("production_decision_path") or {}
+                if recommendation=="retain" and path.get("listener_methods"):
+                    from song_studio_production_path import listener_application
+                    audit=listener_application(p,path)
+                    if audit["needs_review"] and not override:
+                        raise ValueError("Revise missing production relationships or explain a Knowledge override: "+", ".join(audit["needs_review"]))
+                    if not any(len(f["quote"].split())>=3 and f["quote"] in p["style"] for f in findings):
+                        raise ValueError("Anchor the listener prediction to a specific production phrase in Style")
                 if not (applied or override):raise ValueError("Cross-field review requires an anchored Knowledge <retrieved ID>: rationale or Knowledge override: reason")
             if dimension in self._reviews(c,rid,cid,ph):raise ValueError("review immutable; revise candidate instead")
             d={"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"findings":findings,"recommendation":recommendation,"reviewer":reviewer,"model":model,"independence":"caller-declared independent; not verified" if independent else "self-review or unspecified; not independent"}

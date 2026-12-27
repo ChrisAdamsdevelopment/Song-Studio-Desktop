@@ -639,6 +639,7 @@ def evaluate_candidate_method_application(
     target_genre=None,
     mature_context=False,
     harsh_female_ee_check=False,
+    production_path=None,
     retrieved_technique_ids=(),
     declared_applied_techniques=(),
     declared_overrides=(),
@@ -1260,5 +1261,8 @@ def evaluate_candidate_method_application(
             },
         },
     }
+    if production_path and production_path.get("listener_methods"):
+        from song_studio_production_path import listener_application
+        receipt["listener_application"] = listener_application(candidate_fields, production_path)
     receipt["receipt_sha256"] = _clean_hash(receipt)
     return receipt

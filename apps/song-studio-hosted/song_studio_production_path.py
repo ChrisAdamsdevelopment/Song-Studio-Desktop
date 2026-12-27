@@ -231,7 +231,7 @@ DIMENSION_BY_ID = {d["id"]: d for d in PRODUCTION_DECISION_DIMENSIONS}
 # Qualitative indicators of concrete audible production decisions (not rigid templates)
 _DIMENSION_SIGNAL_PATTERNS = {
     "musical_identity_and_subgenre": re.compile(
-        r"\b(?:deep\s+house|melodic\s+(?:club\s+)?house|tech\s+house|club\s+house|french\s+(?:filter\s+)?house|"
+        r"\b(?:bass[- ]house|melodic[- ]bass|deep\s+house|melodic\s+(?:club\s+)?house|tech\s+house|club\s+house|french\s+(?:filter\s+)?house|"
         r"progressive\s+house|groove[- ]first\s+(?:club\s+)?house|dubstep|brostep|riddim|tearout|future\s+bass|"
         r"drum\s+and\s+bass|dnb|neurofunk|electronic\s+trap|festival\s+trap|hybrid\s+trap|atlanta\s+(?:pocket|melodic)?\s*trap|"
         r"uk\s+drill|boom[- ]bap|groove\s+metal|thrash(?:\s+metal)?|deathcore|metalcore|djent|polyrhythmic\s+metal|"
@@ -412,6 +412,19 @@ def evaluate_production_decision_coverage(
         else:
             missing.append(did)
 
+    # Count bounded actor/action relationships even when the producer uses
+    # different terminology. Performed lyrics cannot supply production evidence.
+    clauses = re.split(r"[.;!\n]", style_text)
+    extra = {
+        "bass_and_synthesizer_interaction": r"\b(?:bass|808|sub)\b.{0,30}\b(?:answers?|repl(?:ies|y)|stops?|ducks?)\b.{0,32}\b(?:kick|snare|stabs?|synth)\b",
+        "arrangement_and_release": r"\b(?:restore|return|bring back|reintroduce)\b.{0,25}\b(?:bass|sub|kick|riff|hook|drums?)\b",
+        "harmonic_and_rhythmic_tension": r"\b(?:omit|delay|withhold|pull|mute)\b.{0,24}\b(?:bass|kick|sub|lows|answer|motif)\b",
+    }
+    for did, pattern in extra.items():
+        if did in missing and any(re.search(pattern, c, re.I) for c in clauses):
+            missing.remove(did)
+            covered.append(did)
+
     placeholders = [
         code for code, pat in _GENERIC_PLACEHOLDER_PATTERNS
         if pat.search(style_text)
@@ -510,3 +523,125 @@ def validate_production_method_intake(payload):
             raise ValueError("Source provenance must confirm rights_cleared=True before staging.")
 
     return deepcopy(payload)
+
+# Only reviewed, scoped decisions travel across runs. Never mine previous lyrics.
+def listener_methods(current, applicable, positive, instrumental, effects, stage):
+    from song_studio import sha
+    words = positive.casefold().replace("-", " ")
+    def has(pattern):
+        return bool(re.search(r"\b(?:" + pattern + r")\b", words))
+
+    routes = set()
+    if has(r"house|edm|electronic trap|festival trap|hybrid trap|hybrid bass|dubstep|(?:melodic|future) bass"):
+        routes.update(("electronic", "motif", "release", "duration", "fields"))
+        if has("house"):
+            routes.add("house")
+        if has("(?:festival|hybrid|electronic|edm) trap"):
+            routes.add("festival")
+        if has("dubstep"):
+            routes.add("dubstep")
+        if has("(?:melodic|future) bass"):
+            routes.add("melodic")
+        if not instrumental:
+            if "vocal_chops_stabs" in effects:
+                routes.add("chops")
+            if (has(r"rasp\w*|soul\w*|blues\w*|gospel|belt\w*") and
+                    has(r"solo|singer|vocalist|alto|contralto|tenor|baritone") and
+                    not has("duet|ensemble|choir")):
+                routes.add("soul")
+    if not instrumental:
+        if has(r"battle rap|rap battle|diss track"):
+            routes.add("battle")
+        if has(r"freestyle|(?:fast|rapid|double time) rap"):
+            routes.add("freestyle")
+    if has("metal|deathcore|metalcore|beatdown") and has("breakdown|slam|chugs?"):
+        routes.add("metal")
+    if not routes:
+        return []
+    out = []
+    for rec in current.values():
+        if (rec.get("visibility") != "local" or rec.get("type") != "knowledge"
+                or rec.get("status") != "reviewed"):
+            continue
+        details = rec.get("details") or {}
+        if details.get("creative_retrieval") is False or details.get("artifact_status") == "plan":
+            continue
+        items = details.get("listener_methods")
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or item.get("route") not in routes:
+                continue
+            tid = item.get("technique_id")
+            # The short bar-budget entry is instrumental-only. Vocal peaks use
+            # the general release arc while retaining the original method pin.
+            if item.get("route") == "duration" and not instrumental and tid == "tech-prod-short-form-30s-bar-budget":
+                tid = "tech-prod-tension-subtraction-release-arc"
+            sid = item.get("source_id")
+            source = current.get(sid, {})
+            if (not isinstance(tid, str) or tid not in applicable or item.get("dimension_id") not in DIMENSION_BY_ID
+                    or sid not in rec.get("source_ids", ()) or source.get("type") != "source"
+                    or source.get("status") != "reviewed"
+                    or rec.get("source_revisions", {}).get(sid) != source.get("revision")):
+                continue
+            if not all(isinstance(item.get(k), str) and item[k].strip()
+                       for k in ("method_id", "decision", "listen_for")):
+                continue
+            decision, test = item["decision"], item["listen_for"]
+            if instrumental and item["route"] == "metal":
+                decision, test = "Lock the kick to the guitar, choke both, then widen the spacing.", "Does the return feel heavier at the same level?"
+            if instrumental and item["route"] == "festival":
+                decision, test = "Offset kicks around one tuned 808. End its tail before the next attack.", "Does each tail clear the next attack?"
+            if instrumental and item["route"] == "duration":
+                decision = "Budget time back from the peak and allow an intentional ending. Verify actual duration separately."
+            if instrumental and item["route"] == "fields":
+                decision = "Keep the palette global and mark local changes in the arrangement."
+            if stage in ("intent", "identity", "concept") and item["route"] in ("fields", "chops", "motif"):
+                continue
+            out.append(dict(route=item["route"], method_id=item["method_id"], technique_id=tid,
+                            dimension_id=item["dimension_id"], decision=decision, listen_for=test,
+                            record_id=rec["id"], revision=rec["revision"], record_sha256=sha(rec),
+                            source_id=sid, source_revision=source["revision"], audio_proven=False))
+    return sorted(out, key=lambda x: x["method_id"])
+
+
+def listener_application(package, path):
+    """Locate concrete relationships. A reviewer still judges meaning and audible effect."""
+    methods = path.get("listener_methods") or []
+    if not methods:
+        return {}
+    routes = {m["route"] for m in methods}
+    instrumental = path["identity_routing"]["instrumental"]
+    lyrics = package["lyrics"]
+    cues = re.findall(r"\[([^\]]+)\]", lyrics)
+    parts = [x.strip() for x in re.split(r"[.;!\n]", package["style"] + "\n" + "\n".join(cues)) if x.strip()]
+    def clause(*patterns):
+        return next((part for part in parts if all(re.search(p, part, re.I) for p in patterns)), None)
+    evidence = {}
+    if "electronic" in routes:
+        evidence["interaction"] = clause(r"\b(?:kick|snare|sub|808|bass|midbass|chords?)\b",
+            r"\b(?:duck|answer|clear|dodge|follow|yield|trade|reply|replie|interlock|leave|cut|end|stop|mute|choke|decay|bend|land|tuck|slip|rest|wait|fill|skip|alternate)\w*\b",
+            r"\b(?:after|before|between|behind|under|around|over|against|offbeat|gaps?|rests?|tail|space|holes?|beats?|backbeat|downbeat)\b")
+        evidence["change"] = clause(r"\b(?:pull|strip|drop out|remove|thin|narrow|withhold|mute|filter|cut|delay|shorten|close|open|return|restore|reenter|widen|shift|double|lose|omit|lift|bring back)\w*\b",
+                                     r"\b(?:kick|snare|sub|808|bass|lows|midbass|chords?|motif|riff|hats?|drums?|stabs?|hook|synth|note|beat|pulse|register)\b")
+    if "soul" in routes:
+        evidence["acting"] = clause(r"\b(?:belt|grain|rasp|scoop|chest|sustain|vowel|growl|crack)\w*\b",
+                                     r"\b(?:into|until|then|from|behind|ahead|on|through|opens?|breaks?)\b")
+    if "chops" in routes:
+        sung = set(re.findall(r"\w+", re.sub(r"\[[^\]]+\]", "", lyrics).lower()))
+        evidence["phrase_reply"] = next((p for p in parts if
+            re.search(r"\b(?:chop|slice|fragment|cut|gate|retrigger)\w*", p, re.I) and
+            re.search(r"\b(?:answer|repl|trade|between|gaps?|offbeat|against|after|before|holes?)\w*", p, re.I) and
+            any(w.lower() in sung for w in re.findall(r"\b[A-Z]{2,}\b|(?<=[\"'])\w+(?=[\"'])", p))), None)
+    if "freestyle" in routes or "battle" in routes:
+        evidence["landing"] = clause(r"\b(?:words?|line|breath|syllables?|flow|runs?|vowels?|punch\w*|stress\w*|voice|rap\w*)\b",
+                                      r"\b(?:before|behind|after|across|against|over|snare|kick|beat|rests?|gaps?|stop|alone)\b")
+    if "metal" in routes:
+        evidence["interlock"] = clause(r"kick|drums?", r"guitars?|chugs?|riff|strings?", r"lock|together|with|cut|unison|mirror|double|choke|mute|match")
+    if instrumental:
+        voice = clause(r"\b(?:singer|vocalist|vocal chops?|sings?|sung|rapping|choir|belted|verse lyrics)\b")
+        if voice and not re.search(r"\b(no|without|exclude)\b", voice, re.I):
+            evidence["remove_voice_direction"] = None
+    return {"evidence": evidence, "needs_review": [k for k,v in evidence.items() if not v],
+            "audition": [{"method_id": m["method_id"], "listen_for": m["listen_for"]} for m in methods],
+            "audio_proven": False, "scope": "Text signals only. Review effect, alternatives and failure risk."}

@@ -462,6 +462,26 @@ def _focused_record_excerpt(record, query_tokens, max_chars):
     return "\n\n".join(blocks[i] for i in sorted(picked_indices))[:max_chars]
 
 
+def _specialist_matches(tid, positive, effects):
+    """Broad family membership alone cannot choose an accent or a vocal effect."""
+    def asks(pattern):
+        return bool(re.search(r"\b(?:" + pattern + r")\b", positive, re.I))
+
+    if tid == "tech-vocal-metal-clean-harsh-exchange":
+        return asks(r"clean\s*(?:/|and|to|vs\.?|-)\s*harsh|harsh\s*(?:/|and|to|vs\.?|-)\s*clean|clean (?:vocals?|singing|voice|verses?|chorus|hook|refrain)|sung (?:chorus|hook|verse)")
+    if tid == "tech-vocal-uk-drill-clipped-displacement":
+        return asks(r"(?:uk|british|london|brixton|south london)[ -](?:drill|rap|accent|inflection|delivery)|ukd")
+    if tid in ("tech-vocal-atlanta-pocket-and-melodic-flow", "tech-lexicon-regional-southern-connected"):
+        return asks(r"atlanta|atl|southern|dirty south|georgia|memphis|houston|new orleans")
+    if tid == "tech-chops-orthographic-stutter-fragmentation":
+        return asks(r"stutter\w*|glitch\w* vocals?|fragmented syllables?|phonetic chop\w*")
+    if tid == "tech-chops-paired-vintage-sample-framing":
+        return asks(r"(?:vintage|old|dusty|soul|archival|vinyl|spoken|vocal) samples?|sampled (?:voice|vocal|dialogue)")
+    if tid in ("tech-chops-hybrid-genre-sampler-bridge", "tech-chops-rhythmic-vocal-stabs-slicing"):
+        return "vocal_chops_stabs" in effects
+    return True
+
+
 def retrieve_operational_intelligence(
     store,
     intent,
@@ -570,6 +590,7 @@ def retrieve_operational_intelligence(
         production_boost_ids.add("tech-prod-tension-subtraction-release-arc")
     foundational_set = production_boost_ids
 
+    applicable = set()
     for tid, tech in bound_map.items():
         if tech["validation_status"] == "contested_hold":
             if any(k in low_intent for k in ("diacritic", "acute", "ipa", "macron", "stress mark", "accent mark")):
@@ -607,6 +628,10 @@ def retrieve_operational_intelligence(
             suppressed.append({"id": tid, "kind": "technique", "reason": "explicitly_negated_vocal_chops"})
             continue
 
+        if not _specialist_matches(tid, pos_text, conditioning["detected_effects"]) and tid not in ref_priority_ids:
+            suppressed.append({"id": tid, "kind": "technique", "reason": "specialist_intent_absent"})
+            continue
+        applicable.add(tid)
         score = bm25_tech_scores.get(tid, 0.0)
         reasons = []
         if score > 0:
@@ -733,7 +758,7 @@ def retrieve_operational_intelligence(
             effects=conditioning["detected_effects"],
             hybrid_bridge_ids=hybrid_bridge_ids,
         )
-        if not p_ok:
+        if not p_ok or prereq not in applicable:
             continue
         chosen_techs.append(pt)
         chosen_tech_ids.add(prereq)
@@ -972,6 +997,9 @@ def retrieve_operational_intelligence(
         "unverified_primary_source_handles": unverified_sources,
     }
 
+    from song_studio_production_path import listener_methods
+    directed = listener_methods(current, applicable, pos_text, instrumental,
+                                conditioning["detected_effects"], stage) if eff_vis == "all" else []
     receipt_core = {
         "schema": RECEIPT_SCHEMA,
         "policy": RETRIEVAL_POLICY,
@@ -999,6 +1027,8 @@ def retrieve_operational_intelligence(
             "budget_trimmed_ids": budget_trimmed,
         },
     }
+    if directed:
+        receipt_core["listener_methods_sha256"] = sha(directed)
     receipt = {**receipt_core, "receipt_sha256": sha(receipt_core)}
 
     production_decision_path = build_production_decision_guide(
@@ -1012,6 +1042,13 @@ def retrieve_operational_intelligence(
         selected_technique_ids=[t["id"] for t in rendered_techs],
     )
 
+    if directed:
+        production_decision_path["listener_methods"] = directed
+        production_decision_path["writer_instruction"] = (
+            "Choose relevant moves for this brief. Predict the listener response and a failure mode. "
+            "In cross-field review quote the actual change, explain its effect and what to listen for. "
+            "Current intent takes priority. No audio outcome is implied."
+        )
     return {
         "policy": RETRIEVAL_POLICY,
         "stage": stage,
