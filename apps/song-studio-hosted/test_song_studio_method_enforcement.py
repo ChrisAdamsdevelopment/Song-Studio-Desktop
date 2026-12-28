@@ -21,6 +21,19 @@ class MethodEnforcementTests(unittest.TestCase):
         self.assertEqual(len(methods), 11)
         self.assertEqual(len(FOUNDER_METHOD_CONTRACTS), 11)
 
+    def test_short_horizon_posture_does_not_force_theme_or_diss(self):
+        battle=build_drafting_method_plan("Competitive freestyle rap, sharp attacks, no narrative")
+        self.assertEqual(battle["composition_posture"]["mode"],"short_horizon_associative")
+        self.assertTrue(battle["composition_posture"]["competitive"])
+        self.assertNotIn("method-04-thematic-anecdotal-montage",
+                         {m["id"] for m in battle["active_founder_methods"]})
+        opened=build_drafting_method_plan("Open freestyle rap with dexterous delivery")
+        self.assertFalse(opened["composition_posture"]["competitive"])
+        anchored=build_drafting_method_plan("Freestyle rap with sustained emotional continuity")
+        self.assertEqual(anchored["composition_posture"]["mode"],"anchored_continuity")
+        excluded=build_drafting_method_plan("Narrative country ballad. Avoid freestyle rap")
+        self.assertNotIn("composition_posture",excluded)
+
     def test_reference_directed_plan_requires_receipt_or_explicit_skip(self):
         blocked_plan = build_drafting_method_plan(
             "Write an original dark metalcore anthem inspired by a reference song's setup-to-payoff cadence",
@@ -117,6 +130,16 @@ class MethodEnforcementTests(unittest.TestCase):
             axis_only["founder_method_results"]["method-09-joint-genre-lyrics-vocals-production"]["status"],
             "warning",
         )
+
+    def test_rhyme_or_contrast_is_not_proof_of_punchline_quality(self):
+        receipt=evaluate_candidate_method_application(
+            "Competitive freestyle battle rap, hard punchlines",
+            {"title":"Unproven","lyrics":"[Verse]\nBright light at night but I sit tight\nI might write, alright\nEnjoy your day",
+             "style":"Hard trap beat with punchy kick and sub.","exclude":""})
+        result=receipt["founder_method_results"]["method-02-misdirection-juxtaposition-punchlines"]
+        self.assertEqual(result["status"],"advisory")
+        self.assertFalse(result["evidence"]["artistic_impact_verified"])
+        self.assertTrue(result["evidence"]["qualified_review_required"])
 
     def test_revision_enforces_strong_line_and_parenthetical_geometry_preservation(self):
         source = (

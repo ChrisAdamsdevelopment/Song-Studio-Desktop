@@ -30,6 +30,8 @@ class ListenerTests(unittest.TestCase):
         self.assertEqual(self.select("festival trap with rapid rap"),
                          {"festival", "electronic", "freestyle"})
         self.assertEqual(self.select("battle rap"), {"battle"})
+        self.assertEqual(self.select("competitive freestyle rap"), {"battle","freestyle"})
+        self.assertEqual(self.select("reflective freestyle rap"), {"freestyle"})
         self.assertEqual(self.select("dubstep with melodic bass"), {"electronic","dubstep","melodic"})
 
     def test_instrumental_and_source(self):
@@ -51,6 +53,23 @@ class ListenerTests(unittest.TestCase):
         self.assertFalse(result["audio_proven"])
         p["lyrics"] = "Wait here"
         self.assertIn("phrase_reply", listener_application(p, path)["needs_review"])
+
+    def test_punchy_kick_is_not_rap_landing_or_artistic_payoff(self):
+        path=dict(listener_methods=[dict(route="freestyle",method_id="freestyle",listen_for="test")],
+                  identity_routing={"instrumental":False})
+        p=dict(style="Deep centered mono sub, punchy kick and crisp dry drums",
+               lyrics="[Verse]\nLoose coins clatter in a cup\nHold the door")
+        result=listener_application(p,path)
+        self.assertIn("landing", result["needs_review"])
+        self.assertIsNone(result["evidence"]["landing"])
+        self.assertEqual(result["lyric_payoff_review"]["closing_line"],"Hold the door")
+        self.assertFalse(result["lyric_payoff_review"]["artistic_impact_verified"])
+        p["lyrics"]="[Verse]\n[Vocal Delivery: rapid connected flow, stress the last word against the snare]\nLoose coins clatter in a cup\nHold the door\n[Hard stop]"
+        result=listener_application(p,path)
+        self.assertNotIn("landing",result["needs_review"])
+        self.assertIn("Vocal Delivery",result["evidence"]["landing"])
+        self.assertEqual(result["lyric_payoff_review"]["closing_line"],"Hold the door")
+        self.assertFalse(result["lyric_payoff_review"]["artistic_impact_verified"])
 
     def test_return_and_reply_are_production_evidence(self):
         from song_studio_production_path import evaluate_production_decision_coverage

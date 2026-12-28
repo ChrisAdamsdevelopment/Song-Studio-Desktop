@@ -227,6 +227,14 @@ def build_drafting_method_plan(
     low = text.casefold()
     genres = detect_genres(text)
     effects = detect_effects(text)
+    positive = parse_genre_polarity(text)["positive_text"].casefold()
+    associative = mode != "style" and bool(re.search(
+        r"\b(?:freestyle|cypher|battle rap|rap battle|diss track)\b", positive))
+    continuity = bool(re.search(
+        r"\b(?:sustained (?:emotional|thematic) continuity|one continuous (?:story|theme)|coherent story|storytelling)\b", positive))
+    short_horizon = associative and not continuity
+    competitive = bool(re.search(
+        r"\b(?:battle rap|rap battle|diss track|competitive freestyle|competitive clash|direct disses)\b", positive))
 
     active_ids = [
         "method-05-regional-speech-and-musical-stress",
@@ -251,8 +259,8 @@ def build_drafting_method_plan(
     if re.search(r"\b(?:humor|funny|understatement|defian|deadpan|dark\s+comedy|sarcas|witty)\b", low):
         if "method-03-humor-defiant-understatement" not in active_ids:
             active_ids.append("method-03-humor-defiant-understatement")
-    if re.search(r"\b(?:montage|vignette|anecdot|non[- ]chronological|thematic)\b", low) or (
-        any(g in ("trap", "rap", "uk-drill", "metal") for g in genres) and "storytelling" not in low
+    if re.search(r"\b(?:montage|vignette|anecdot|non[- ]chronological|thematic montage)\b", positive) or (
+        not short_horizon and any(g in ("trap", "rap", "uk-drill", "metal") for g in genres) and "storytelling" not in low
     ):
         if mode != "style" and "method-04-thematic-anecdotal-montage" not in active_ids:
             active_ids.append("method-04-thematic-anecdotal-montage")
@@ -311,6 +319,26 @@ def build_drafting_method_plan(
         "retrieved_technique_ids": retrieved_techs,
         "enforcement_rule": "Retrieval of a technique does not prove application; candidate submission must corroborate applied techniques.",
     }
+    if associative:
+        plan["composition_posture"] = {
+            "mode": "short_horizon_associative" if short_horizon else "anchored_continuity",
+            "competitive": competitive,
+            "decision": (
+                "Write from the live bar in flexible local bursts, often one to four lines. Carry sounds or genuine associations across independent thoughts; reset a stale pocket instead of forcing a plot. Use personal facts as optional truthful material, never a checklist. Select for first-listen clarity, natural mouth feel, originality, and the intended reaction. Judge the strongest closing payoff on its own."
+                if short_horizon else
+                "Respect the explicitly requested sustained emotional or narrative continuity; use local phonetic flow without arbitrary topic jumps."
+            ),
+            "stance": ("For competitive rap, choose sharp intelligible attacks or boasts, direct address, and confident or contemptuous posture; do not insert moral reassurance or treat profanity as proof of impact. Vary mechanisms; no fixed attack sequence."
+                       if competitive else "Honor the specified stance; an open freestyle need not be a diss or a continuous theme."),
+            "stage_guidance": ("Concept slots describe intended posture, optional material, stakes and listener response, not a mandatory plot, moral or predetermined closing words. Plan flexible payoff units and pacing; neither one theme nor a repeated hook is required." if short_horizon else "Maintain the intended thematic structure."),
+            "artistic_validation": "Compare locally distinct alternatives; a qualified reviewer may reject all. Evaluate each meaningful payoff, whole passage, and exact ending separately. No deterministic quality score or audio claim.",
+            "provenance": "empirical-freestyle-algorithm-20261219 and founder correction 2026-12-28; creative heuristic, blind artistic validation pending",
+        }
+        if short_horizon:
+            for contract in active_contracts:
+                if contract["id"] == "method-02-misdirection-juxtaposition-punchlines":
+                    contract["drafting_contract"] += " "+plan["composition_posture"]["decision"]+" "+plan["composition_posture"]["stance"]
+                    contract["critique_contract"] += " "+plan["composition_posture"]["artistic_validation"]
     plan["plan_sha256"] = _clean_hash(plan)
     return plan
 
@@ -768,9 +796,10 @@ def evaluate_candidate_method_application(
     elif anti_share > 0 or (comp_ratio is not None and comp_ratio <= 0.92) or int_rhyme > 0 or profile["register_collocation_and_figurative_patterns"]["contrast_turn_rate"] > 0:
         _record_method(
             "method-02-misdirection-juxtaposition-punchlines",
-            "satisfied",
-            "Detected contrast/juxtaposition turns, internal rhyme hinge, or setup-to-payoff compression.",
-            {"antithesis_line_share": anti_share, "stanza_final_compression_ratio": comp_ratio, "internal_rhyme_share": int_rhyme},
+            "advisory",
+            "Structural contrast/rhyme/compression signals detected. These are not evidence of a strong punchline; review meaningful local payoffs, intended stance and the exact closing line independently.",
+            {"antithesis_line_share": anti_share, "stanza_final_compression_ratio": comp_ratio, "internal_rhyme_share": int_rhyme,
+             "artistic_impact_verified": False, "qualified_review_required": True},
         )
     else:
         _record_method(

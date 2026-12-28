@@ -550,7 +550,7 @@ def listener_methods(current, applicable, positive, instrumental, effects, stage
                     not has("duet|ensemble|choir")):
                 routes.add("soul")
     if not instrumental:
-        if has(r"battle rap|rap battle|diss track"):
+        if has(r"battle rap|rap battle|diss track|competitive freestyle"):
             routes.add("battle")
         if has(r"freestyle|(?:fast|rapid|double time) rap"):
             routes.add("freestyle")
@@ -605,6 +605,19 @@ def listener_methods(current, applicable, positive, instrumental, effects, stage
     return sorted(out, key=lambda x: x["method_id"])
 
 
+def rap_payoff_review(brief, lyrics):
+    """An intent-based review gate independent of whether optional retrieval succeeds."""
+    from song_studio_genre_conditioning import parse_genre_polarity
+    positive=parse_genre_polarity(brief)["positive_text"]
+    if not re.search(r"\b(?:freestyle|cypher|battle rap|rap battle|diss track)\b",positive,re.I):
+        return None
+    performed = [span.strip() for line in lyrics.splitlines()
+                 for span in re.split(r"\[[^\]]*\]", line) if span.strip()]
+    if not performed:
+        return None
+    return {"closing_line": performed[-1], "artistic_impact_verified": False}
+
+
 def listener_application(package, path):
     """Locate concrete relationships. A reviewer still judges meaning and audible effect."""
     methods = path.get("listener_methods") or []
@@ -633,15 +646,42 @@ def listener_application(package, path):
             re.search(r"\b(?:chop|slice|fragment|cut|gate|retrigger)\w*", p, re.I) and
             re.search(r"\b(?:answer|repl|trade|between|gaps?|offbeat|against|after|before|holes?)\w*", p, re.I) and
             any(w.lower() in sung for w in re.findall(r"\b[A-Z]{2,}\b|(?<=[\"'])\w+(?=[\"'])", p))), None)
+    payoff_review = None
     if "freestyle" in routes or "battle" in routes:
-        evidence["landing"] = clause(r"\b(?:words?|line|breath|syllables?|flow|runs?|vowels?|punch\w*|stress\w*|voice|rap\w*)\b",
-                                      r"\b(?:before|behind|after|across|against|over|snare|kick|beat|rests?|gaps?|stop|alone)\b")
+        # Keep delivery evidence distinct from artistic payoff. An instrument's
+        # "punchy kick" is not evidence of a rap punchline or vocal phrasing.
+        vocal_cues = [x.strip() for x in cues if re.match(
+            r"\s*(?:vocal(?:\s+delivery)?|rap(?:ped)?|freestyle)\b", x, re.I)]
+        vocal_style = [x for x in parts if re.search(
+            r"\b(?:vocal(?:ist|s)?|voice|rapper|rap|mc)\b", x, re.I)]
+        evidence["landing"] = next((x for x in vocal_cues + vocal_style
+            if re.search(r"\b(?:words?|lines?|breath|syllables?|flow|runs?|vowels?|punchlines?|stress\w*|phrases?|voice|rap\w*|cadence)\b", x, re.I)
+            and re.search(r"\b(?:before|behind|after|across|against|over|snare|kick|beat|rests?|gaps?|stop|alone|land\w*|clipp\w*|connected)\b", x, re.I)), None)
+        # Quote only actual contiguous performed text, not annotations or
+        # musical style. A literal closing-line anchor permits artistic review
+        # without pretending a text feature measures impact.
+        performed = [span.strip() for line in lyrics.splitlines()
+                     for span in re.split(r"\[[^\]]*\]", line) if span.strip()]
+        if performed:
+            payoff_review = {
+                "closing_line": performed[-1],
+                "artistic_impact_verified": False,
+                "review_questions": [
+                    "Assess meaningful local payoff units separately; identify the setup/association and actual payoff, not merely a rhyme.",
+                    "Judge stance against the brief: competitive attacks or brags when wanted; do not impose a moral or a continuous plot on associative freestyle.",
+                    "Judge the exact closing line independently for first-listen clarity, force, novelty and the intended listener reaction; require revision if it fails.",
+                    "Do not force a fixed unit length, recurring attack sequence or topic; preserve emotional continuity when explicitly requested.",
+                ],
+            }
     if "metal" in routes:
         evidence["interlock"] = clause(r"kick|drums?", r"guitars?|chugs?|riff|strings?", r"lock|together|with|cut|unison|mirror|double|choke|mute|match")
     if instrumental:
         voice = clause(r"\b(?:singer|vocalist|vocal chops?|sings?|sung|rapping|choir|belted|verse lyrics)\b")
         if voice and not re.search(r"\b(no|without|exclude)\b", voice, re.I):
             evidence["remove_voice_direction"] = None
-    return {"evidence": evidence, "needs_review": [k for k,v in evidence.items() if not v],
-            "audition": [{"method_id": m["method_id"], "listen_for": m["listen_for"]} for m in methods],
-            "audio_proven": False, "scope": "Text signals only. Review effect, alternatives and failure risk."}
+    result = {"evidence": evidence, "needs_review": [k for k,v in evidence.items() if not v],
+              "audition": [{"method_id": m["method_id"], "listen_for": m["listen_for"]} for m in methods],
+              "audio_proven": False, "scope": "Text signals only. Review effect, alternatives and failure risk."}
+    if payoff_review is not None:
+        result["lyric_payoff_review"] = payoff_review
+    return result

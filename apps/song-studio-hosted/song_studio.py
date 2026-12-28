@@ -181,6 +181,14 @@ class Studio:
         query="; ".join(p.strip() for p in query_parts if isinstance(p,str) and p.strip())
         packet=self.background_loader(query,stage)
         if not packet["records"]:raise ValueError("background music methods unavailable")
+        # Expose the intent-conditioned drafting posture on the real managed
+        # writer path. Use immutable creator intent, not an agent-invented
+        # theme or excluded style term, and pin the decision in the receipt.
+        if m["mode"] not in ("style","instrumental"):
+            from song_studio_method_enforcement import build_drafting_method_plan
+            drafting=build_drafting_method_plan(m["brief"],mode=m["mode"])
+            if drafting.get("composition_posture"):
+                packet={**packet,"composition_posture":drafting["composition_posture"]}
         return {**packet,"run_id":rid,"context":context,"receipt_sha256":sha({"run_id":rid,"context":context,"packet":packet})}
     def _background_receipt(self,c,rid,m,active):
         packet=self._background(c,rid,m,active,"pre_draft")
@@ -417,7 +425,12 @@ class Studio:
             if dimension not in required_reviews(m["mode"]):raise ValueError("dimension not applicable")
             stages=self._stages(c,rid,m)
             method_enf=self._evaluate_candidate_methods(c,rid,m,stages,p,cid,ph)
-            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"topics":TOPICS[dimension],"brief":m["brief"],"intent":stages["intent"]["payload"],"concept":stages.get("concept",{}).get("payload"),"candidate":{k:p[k] for k in ("title","lyrics","style","exclude")},"hard_checks":v,"method_enforcement":method_enf,"instruction":"Review this exact text and brief; literal quote anchors, concrete effect/action for each topic; retain or revise. Declare independence truthfully."}
+            instruction="Review this exact text and brief; literal quote anchors, concrete effect/action for each topic; retain or revise. Declare independence truthfully."
+            from song_studio_production_path import rap_payoff_review
+            payoff=rap_payoff_review(m["brief"],p["lyrics"])
+            if dimension=="semantic" and payoff:
+                instruction+=" For the meaning finding, quote performed language and assess independent local payoff units. For narrator, judge the intended stance; no imposed moral or plot. For emotion, quote the exact closing line and judge its actual impact as an ending. Do not accept on rhyme, profanity or contrast alone. Recommend revise when the local payoff or ending fails."
+            return {"run_id":rid,"candidate_id":cid,"package_sha256":ph,"dimension":dimension,"topics":TOPICS[dimension],"brief":m["brief"],"intent":stages["intent"]["payload"],"concept":stages.get("concept",{}).get("payload"),"candidate":{k:p[k] for k in ("title","lyrics","style","exclude")},"hard_checks":v,"method_enforcement":method_enf,"lyric_payoff_review":payoff if dimension=="semantic" else None,"instruction":instruction}
     def record_review(self,rid,cid,package_sha256,dimension,findings,recommendation,reviewer="conversation-assistant",model="unknown",independent=False):
         bounded(reviewer,200,"reviewer");bounded(model,200,"model")
         if recommendation not in ("retain","revise") or type(independent) is not bool:raise ValueError("invalid review")
@@ -428,6 +441,18 @@ class Studio:
             if ph!=package_sha256 or dimension not in required_reviews(m["mode"]):raise ValueError("review target mismatch")
             if len(findings)!=len(TOPICS[dimension]) or {f["topic"] for f in findings}!=set(TOPICS[dimension]):raise ValueError("incomplete review topics")
             if any(not any(f["quote"] in p[k] for k in ("title","lyrics","style","exclude")) for f in findings):raise ValueError("unanchored review")
+            if dimension=="semantic" and recommendation=="retain":
+                from song_studio_production_path import rap_payoff_review
+                payoff=rap_payoff_review(m["brief"],p["lyrics"])
+                if payoff:
+                    closing=payoff["closing_line"]
+                    final=next(f for f in findings if f["topic"]=="emotion")
+                    meaning=next(f for f in findings if f["topic"]=="meaning")
+                    performed_text=re.sub(r"\[[^\]]*\]","",p["lyrics"])
+                    if final["quote"]!=closing:
+                        raise ValueError("Anchor the emotion review to the exact performed closing line for the rap payoff review")
+                    if meaning["quote"] not in performed_text:
+                        raise ValueError("Anchor the meaning review to performed lyric language, not production cues")
             if dimension=="cross_field" and p.get("background_receipt") is not None:
                 packet=self._background_receipt(c,rid,m,self._stages(c,rid,m))
                 valid_ids={r["id"] for r in packet["records"]}

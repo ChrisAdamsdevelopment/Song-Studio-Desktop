@@ -56,6 +56,35 @@ class BackgroundTests(unittest.TestCase):
   with self.assertRaises(ValueError):self.studio.record_review(rid,cid,ph,"cross_field",findings("cross_field","Knowledge fabricated: bogus rationale for this song"),"retain")
   self.studio.record_review(rid,cid,ph,"cross_field",findings("cross_field","Knowledge "+packet["records"][0]["id"]+": separate clean low end from distorted timbre"),"retain")
   self.assertEqual(self.studio.package(rid,cid)["package_sha256"],ph)
+ def test_rap_semantic_review_requires_actual_closing_payoff(self):
+  sid="src-test-owner-rap"
+  self.store.rows[sid]=dict(id=sid,title="Synthetic creator evidence",content="Synthetic rap evidence",revision=1,status="reviewed",type="source",visibility="local",tags=["rap"],evidence_type="firsthand",details={})
+  kid="kb-genre-rap-story-soul-blueprints"
+  self.store.rows[kid]=dict(id=kid,title="Synthetic rap blueprint",content="Battle rap freestyle cadence and punchline roles",revision=1,status="reviewed",type="knowledge",visibility="local",source_ids=[sid],source_revisions={sid:1},tags=["rap"],evidence_type="inference",
+   details={"listener_methods":[dict(route="battle",method_id="test-battle",technique_id="tech-rhetoric-punchline-polysemy-callback",dimension_id="vocal_identity_acting_and_performance",source_id=sid,decision="Judge the final blow",listen_for="Does the closing line land?")]})
+  r=self.studio.start("Competitive battle rap round with rapid rap delivery",mode="compose");rid=r["run_id"]
+  self.assertEqual(r["background_methods"]["composition_posture"]["mode"],"short_horizon_associative")
+  self.assertTrue(r["background_methods"]["composition_posture"]["competitive"])
+  intent=dict(STAGES["intent"],objective="Competitive battle rap",audience="Rap battle listeners",emotional_posture="Contemptuous")
+  concept=dict(narrator="Rapper",premise="A competitive round",belief="A bluff invites attack",contradiction="Pretension versus skill",stakes="Respect",turn="Direct attack",resolution="A final blow",subtext="Confidence",evidence=["Specific contrast"])
+  identity=dict(STAGES["identity"],voice="Solo rapper",diction="Conversational",perspective="Direct address",rhythm="Rap")
+  plan=dict(STAGES["plan"],sections=[{"label":"Round","purpose":"Competitive payoff","energy":"Hard","delivery":"Spoken rap"}],hook_strategy="None",rhyme_strategy="Local sound pockets",performance="Rapid spoken rap",contrast="Pause before final word",branches=[{"name":"Main","direction":"Independent local attacks"}])
+  for stage,payload in (("intent",intent),("concept",concept),("identity",identity),("plan",plan)):
+   receipt=self.studio.record_stage(rid,stage,payload)
+  self.assertEqual(receipt["background_methods"]["composition_posture"]["mode"],"short_horizon_associative")
+  style=dict(STYLE,genre="Hard battle rap",players="Sparse piano over kick and sub",performance="Short bass replies",arc="Hard stop")
+  lyrics="[Round]\n[Vocal Delivery: firm stressed landing against the snare]\nYou polish that trophy like you won\nThat shelf was empty till your dad bought one"
+  a=self.studio.submit(rid,"Fixture",lyrics,style)
+  cid=a["candidate_id"];ph=a["package_sha256"]
+  ctx=self.studio.critique_context(rid,cid,"semantic")
+  self.assertIn("exact closing line",ctx["instruction"])
+  self.assertEqual(ctx["lyric_payoff_review"]["closing_line"],"That shelf was empty till your dad bought one")
+  findings=[{"topic":t,"quote":"You polish that trophy like you won","observation":"Synthetic anchored observation","action":"Retain fixture"} for t in TOPICS["semantic"]]
+  with self.assertRaisesRegex(ValueError,"exact performed closing line"):
+   self.studio.record_review(rid,cid,ph,"semantic",findings,"retain")
+  next(f for f in findings if f["topic"]=="emotion")["quote"]="That shelf was empty till your dad bought one"
+  review=self.studio.record_review(rid,cid,ph,"semantic",findings,"retain")
+  self.assertEqual(review["recommendation"],"retain")
  def test_stale_receipt(self):
   rid,packet=self.plan()
   self.studio.save_working_copy(rid,0,"Fixture","","New metal direction")
